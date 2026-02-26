@@ -1,0 +1,84 @@
+
+import prisma from '../config/database';
+import axios from 'axios';
+import { apiKeyRepository } from '../repositories/apiKeyRepository';
+
+export class TenantService {
+    async testConnection(tenantId: string) {
+        const tenant = await prisma.tenant.findUnique({
+            where: { id: tenantId },
+            select: { phoneNumberId: true, accessToken: true }
+        });
+
+        if (!tenant || !tenant.phoneNumberId || !tenant.accessToken) {
+            throw new Error('WhatsApp credentials (Phone Number ID and Access Token) are missing. Please configure them first.');
+        }
+
+        try {
+            const response = await axios.get(`https://graph.facebook.com/v17.0/${tenant.phoneNumberId}`, {
+                headers: {
+                    'Authorization': `Bearer ${tenant.accessToken}`
+                }
+            });
+
+            if (response.status === 200) {
+                return { success: true, message: 'Connection successful', data: response.data };
+            } else {
+                return { success: false, message: 'Unexpected response from Meta' };
+            }
+        } catch (error: any) {
+            console.error('WhatsApp connection test failed:', error.response?.data || error.message);
+            throw new Error(error.response?.data?.error?.message || 'Failed to connect to WhatsApp API');
+        }
+    }
+    async updateSettings(tenantId: string, data: {
+        name?: string;
+        wabaId?: string | null;
+        phoneNumberId?: string | null;
+        accessToken?: string | null;
+        verifyToken?: string | null;
+        country?: string;
+        currency?: string;
+        catalogueIds?: any;
+    }) {
+        // Build update payload with only provided fields
+        const updateData: any = {};
+
+        if (data.name !== undefined && data.name !== '') updateData.name = data.name;
+        if (data.wabaId !== undefined) updateData.wabaId = data.wabaId || null; // empty string -> null for @unique
+        if (data.phoneNumberId !== undefined) updateData.phoneNumberId = data.phoneNumberId || null;
+        if (data.accessToken !== undefined) updateData.accessToken = data.accessToken || null;
+        if (data.verifyToken !== undefined) updateData.verifyToken = data.verifyToken || null;
+        if (data.country !== undefined) updateData.country = data.country;
+        if (data.currency !== undefined) updateData.currency = data.currency;
+        if (data.catalogueIds !== undefined) updateData.catalogueIds = data.catalogueIds;
+
+        console.log('[TenantService] Updating tenant', tenantId, 'with:', JSON.stringify(updateData));
+
+        return await prisma.tenant.update({
+            where: { id: tenantId },
+            data: updateData
+        });
+    }
+
+
+    async generateApiKey(tenantId: string, name?: string) {
+        return await apiKeyRepository.create(tenantId, name);
+    }
+
+    async getApiKeys(tenantId: string) {
+        return await apiKeyRepository.findByTenant(tenantId);
+    }
+
+    async revokeApiKey(id: string) {
+        return await apiKeyRepository.updateStatus(id, 'REVOKED');
+    }
+
+    async getTenant(tenantId: string) {
+        return await prisma.tenant.findUnique({
+            where: { id: tenantId }
+        });
+    }
+}
+
+export const tenantService = new TenantService();

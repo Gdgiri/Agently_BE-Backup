@@ -1,0 +1,29 @@
+{
+  "id": "93496cdc-a36c-46a4-b1a3-f58836faf3d2",
+  "name": "special_offer_update",
+  "category": "MARKETING",
+  "language": "en_US",
+  "content": [
+    {
+      "text": "Hi {{1}}, we’ve got something special for you! 🎉\n\nEnjoy an exclusive offer from {{2}} available for a limited time. Don’t miss out on this deal crafted just for you.\n\nReply YES to learn more or visit our store today!\n\n– The {{3}} Team",
+      "type": "BODY",
+      "example": {
+        "body_text": [
+          [
+            "Sample 1",
+            "Sample 2",
+            "Sample 3"
+          ]
+        ]
+      }
+    },
+    {
+      "text": "created as automatic template",
+      "type": "FOOTER"
+    }
+  ],
+  "status": "APPROVED",
+  "metaTemplateId": "25884030061291080",
+  "lastSyncedAt": "2026-02-24T08:37:34.889Z",
+  "tenantId": "9847302f-33d0-4a8a-b996-46b1387cda2b"
+}

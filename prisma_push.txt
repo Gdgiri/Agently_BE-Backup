@@ -1,0 +1,29 @@
+﻿node.exe : Environment 
+variables loaded from .env
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~
+    + CategoryInfo           
+   : NotSpecified: (Environ  
+  ment variables loaded fr   
+ om .env:String) [], Remo    
+teException
+    + FullyQualifiedErrorId  
+   : NativeCommandError
+ 
+Prisma schema loaded from prisma\schema.prisma
+Datasource "db": MySQL database "railway" at "trolley.proxy.rlwy.net:40003"
+
+The database is already in sync with the Prisma schema.
+
+Running generate... (Use --skip-generate to skip the generators)
+[2K[1A[2K[GRunning generate... - Prisma Client
+[2K[1A[2K[GEPERM: operation not permitted, rename 'E:\BST\projects\whatappos\backend\node_m
+odules\.prisma\client\query_engine-windows.dll.node.tmp46176' -> 'E:\BST\project
+s\whatappos\backend\node_modules\.prisma\client\query_engine-windows.dll.node'
+

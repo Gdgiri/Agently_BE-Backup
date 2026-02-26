@@ -1,0 +1,54 @@
+
+import prisma from '../config/database';
+
+export class ContactRepository {
+    async findAll(tenantId: string) {
+        return prisma.contact.findMany({
+            where: { tenantId },
+            include: { tags: { include: { tag: true } } },
+            orderBy: { createdAt: 'desc' },
+        });
+    }
+
+    async findById(id: string, tenantId: string) {
+        return prisma.contact.findFirst({
+            where: { id, tenantId },
+            include: { tags: { include: { tag: true } }, conversations: true },
+        });
+    }
+
+    async create(data: { phoneNumber: string; name?: string; tenantId: string }) {
+        return prisma.contact.create({ data });
+    }
+
+    async upsert(phoneNumber: string, tenantId: string, name?: string) {
+        return prisma.contact.upsert({
+            where: { phoneNumber_tenantId: { phoneNumber, tenantId } },
+            create: { phoneNumber, tenantId, name },
+            update: { name: name || undefined },
+        });
+    }
+
+    async addTag(contactId: string, tagId: string) {
+        return prisma.contactTag.upsert({
+            where: { contactId_tagId: { contactId, tagId } },
+            create: { contactId, tagId },
+            update: {},
+        });
+    }
+
+    async update(id: string, tenantId: string, data: { name?: string; email?: string; company?: string; phoneNumber?: string }) {
+        return prisma.contact.update({
+            where: { id },
+            data,
+        });
+    }
+
+    async removeTag(contactId: string, tagId: string) {
+        return prisma.contactTag.delete({
+            where: { contactId_tagId: { contactId, tagId } },
+        });
+    }
+}
+
+export const contactRepository = new ContactRepository();

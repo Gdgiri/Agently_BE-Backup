@@ -1,0 +1,540 @@
+﻿node.exe : [AIProvider] No 
+AI_API_KEY or provider not 
+"gemini" ΓÇö using mock 
+provider
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~
+    + CategoryInfo           
+   : NotSpecified: ([AIProv  
+  ider] No...g mock provid   
+ er:String) [], RemoteExc    
+eption
+    + FullyQualifiedErrorId  
+   : NativeCommandError
+ 
+Generating flow with AI...
+[AIProvider] Mock generation (no AI_API_KEY set)
+prisma:info Starting a mysql pool with 13 connections.
+prisma:query BEGIN
+prisma:query INSERT INTO `railway`.`AIGenerationLog` (`id`,`tenantId`,`prompt`,`response`,`type`,`createdAt`) VALUES (?,?,?,?,?,?)
+prisma:query SELECT `railway`.`AIGenerationLog`.`id`, `railway`.`AIGenerationLog`.`tenantId`, `railway`.`AIGenerationLog`.`prompt`, `railway`.`AIGenerationLog`.`response`, `railway`.`AIGenerationLog`.`type`, `railway`.`AIGenerationLog`.`createdAt` FROM `railway`.`AIGenerationLog` WHERE `railway`.`AIGenerationLog`.`id` = ? LIMIT ? OFFSET ?
+prisma:query COMMIT
+AI Generated Flow Logic: {
+  "trigger": {
+    "type": "INBOUND_MESSAGE",
+    "config": {
+      "keyword": "hello"
+    }
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "message",
+      "config": {
+        "text": "Welcome to our shop! How can we help you today?"
+      }
+    },
+    {
+      "id": "n2",
+      "type": "choice",
+      "config": {
+        "text": "Please select an option:",
+        "options": [
+          "Catalog",
+          "Support"
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "n1",
+      "to": "n2"
+    }
+  ]
+}
+Saving flow to database...
+prisma:error 
+Invalid `prisma.flow.create()` invocation in
+E:\BST\projects\whatappos\backend\src\repositories\flowRepository.ts:21:28
+
+  18 
+  19 async create(data: { name: string; triggerType: string; tenantId: string; nodes: any[]; edges: any[] }) {
+  20     const { nodes, edges, ...flowData } = data;
+ΓåÆ 21     return prisma.flow.create({
+           data: {
+             name: "Salon Appointment Reminder",
+             triggerType: "INBOUND_MESSAGE",
+             tenantId: "9847302f-33d0-4a8a-b996-46b1387cda2b",
+             nodes: {
+               createMany: {
+                 data: [
+                   {
+                     id: "trigger-1",
+                     type: "custom",
+                     position: {
+                       x: 250,
+                       y: 0
+                     },
+                     data: {
+                       label: "TRIGGER",
+                       description: "Appointment Scheduled",
+                       iconType: "zap",
+                       type: "trigger"
+                     }
+                   },
+                   {
+                     id: "delay-1",
+                     type: "custom",
+                     position: {
+                       x: 250,
+                       y: 150
+                     },
+                     data: {
+                       label: "DELAY",
+                       description: "Wait until 1 day before",
+                       iconType: "clock",
+                       config: {
+                         delayAmount: 1,
+                         delayUnit: "days",
+                         relativeTo: "appointmentTime"
+                       }
+                     }
+                   },
+                   {
+                     id: "msg-1",
+                     type: "custom",
+                     position: {
+                       x: 250,
+                       y: 300
+                     },
+                     data: {
+                       label: "MESSAGE",
+                       description: "Ask Confirmation",
+                       iconType: "msg",
+                       messageText: "Hi! This is a reminder for your appointment tomorrow. Are you still coming? (Reply YES or NO)"
+                     }
+                   },
+                   {
+                     id: "logic-1",
+                     type: "custom",
+                     position: {
+                       x: 250,
+                       y: 450
+                     },
+                     data: {
+                       label: "LOGIC",
+                       description: "Check Response",
+                       iconType: "split",
+                       conditions: [
+                         {
+                           label: "YES",
+                           value: "yes,confirm,coming",
+                           type: "keyword"
+                         },
+                         {
+                           label: "NO",
+                           value: "no,cancel,stop",
+                           type: "keyword"
+                         }
+                       ]
+                     }
+                   },
+                   {
+                     id: "tag-1",
+                     type: "custom",
+                     position: {
+                       x: 100,
+                       y: 650
+                     },
+                     data: {
+                       label: "ACTION",
+                       description: "Add Confirmed Tag",
+                       iconType: "tag",
+                       config: {
+                         action: "ADD_TAG",
+                         tagName: "confirmed"
+                       }
+                     }
+                   },
+                   {
+                     id: "cancel-1",
+                     type: "custom",
+                     position: {
+                       x: 400,
+                       y: 650
+                     },
+                     data: {
+                       label: "ACTION",
+                       description: "Cancel Appointment",
+                       iconType: "zap",
+                       config: {
+                         action: "CANCEL_APPOINTMENT"
+                       }
+                     }
+                   }
+                 ]
+               }
+             },
+             edges: {
+               createMany: {
+                 data: [
+                   {
+                     id: "e1",
+                     source: "trigger-1",
+                     target: "delay-1",
+                     animated: true
+                   },
+                   {
+                     id: "e2",
+                     source: "delay-1",
+                     target: "msg-1",
+                     animated: true
+                   },
+                   {
+                     id: "e3",
+                     source: "msg-1",
+                     target: "logic-1",
+                     animated: true
+                   },
+                   {
+                     id: "e4",
+                     source: "logic-1",
+                     target: "tag-1",
+                     sourceHandle: "source-0",
+                     animated: true
+                   },
+Error: 
+PrismaClientValidationError: 
+Invalid 
+`prisma.flow.create()` 
+invocation in
+E:\BST\projects\whatappos\bac
+kend\src\repositories\flowRep
+ository.ts:21:28
+
+  18 
+  19 async create(data: { 
+name: string; triggerType: 
+string; tenantId: string; 
+nodes: any[]; edges: any[] 
+}) {
+  20     const { nodes, 
+edges, ...flowData } = data;
+ΓåÆ 21     return 
+prisma.flow.create({
+           data: {
+             name: "Salon 
+Appointment Reminder",
+             triggerType: 
+"INBOUND_MESSAGE",
+             tenantId: "98473
+02f-33d0-4a8a-b996-46b1387cda
+2b",
+             nodes: {
+               createMany: {
+                 data: [
+                   {
+                     id: 
+"trigger-1",
+                     type: 
+"custom",
+                     
+position: {
+                       x: 
+250,
+                       y: 0
+                     },
+                     data: {
+                       
+label: "TRIGGER",
+                       
+description: "Appointment 
+Scheduled",
+                       
+iconType: "zap",
+                       type: 
+"trigger"
+                     }
+                   },
+                   {
+                     id: 
+"delay-1",
+                     type: 
+"custom",
+                     
+position: {
+                       x: 
+250,
+                       y: 150
+                     },
+                     data: {
+                       
+label: "DELAY",
+                       
+description: "Wait until 1 
+day before",
+                       
+iconType: "clock",
+                       
+config: {
+                         
+delayAmount: 1,
+                         
+delayUnit: "days",
+                         
+relativeTo: "appointmentTime"
+                       }
+                     }
+                   },
+                   {
+                     id: 
+"msg-1",
+                     type: 
+"custom",
+                     
+position: {
+                       x: 
+250,
+                   {
+                     id: "e5",
+                     source: "logic-1",
+                     target: "cancel-1",
+                     sourceHandle: "source-1",
+                     animated: true
+                   }
+                 ]
+               }
+             }
+           },
+           include: {
+             nodes: true,
+             edges: true
+           }
+         })
+
+Unknown argument `animated`. Available options are marked with ?.
+                       y: 300
+                     },
+                     data: {
+                       
+label: "MESSAGE",
+                       
+description: "Ask 
+Confirmation",
+                       
+iconType: "msg",
+                       
+messageText: "Hi! This is a 
+reminder for your 
+appointment tomorrow. Are 
+you still coming? (Reply YES 
+or NO)"
+                     }
+                   },
+                   {
+                     id: 
+"logic-1",
+                     type: 
+"custom",
+                     
+position: {
+                       x: 
+250,
+                       y: 450
+                     },
+                     data: {
+                       
+label: "LOGIC",
+                       
+description: "Check 
+Response",
+                       
+iconType: "split",
+                       
+conditions: [
+                         {
+                           
+label: "YES",
+                           
+value: "yes,confirm,coming",
+                           
+type: "keyword"
+                         },
+                         {
+                           
+label: "NO",
+                           
+value: "no,cancel,stop",
+                           
+type: "keyword"
+                         }
+                       ]
+                     }
+                   },
+                   {
+                     id: 
+"tag-1",
+                     type: 
+"custom",
+                     
+position: {
+                       x: 
+100,
+                       y: 650
+                     },
+                     data: {
+                       
+label: "ACTION",
+                       
+description: "Add Confirmed 
+Tag",
+                       
+iconType: "tag",
+                       
+config: {
+                         
+action: "ADD_TAG",
+                         
+tagName: "confirmed"
+                       }
+                     }
+                   },
+                   {
+                     id: 
+"cancel-1",
+                     type: 
+"custom",
+                     
+position: {
+                       x: 
+400,
+                       y: 650
+                     },
+                     data: {
+                       
+label: "ACTION",
+                       
+description: "Cancel 
+Appointment",
+                       
+iconType: "zap",
+                       
+config: {
+                         
+action: "CANCEL_APPOINTMENT"
+                       }
+                     }
+                   }
+                 ]
+               }
+             },
+             edges: {
+               createMany: {
+                 data: [
+                   {
+                     id: 
+"e1",
+                     source: 
+"trigger-1",
+                     target: 
+"delay-1",
+                     
+animated: true
+                   },
+                   {
+                     id: 
+"e2",
+                     source: 
+"delay-1",
+                     target: 
+"msg-1",
+                     
+animated: true
+                   },
+                   {
+                     id: 
+"e3",
+                     source: 
+"msg-1",
+                     target: 
+"logic-1",
+                     
+animated: true
+                   },
+                   {
+                     id: 
+"e4",
+                     source: 
+"logic-1",
+                     target: 
+"tag-1",
+                     
+sourceHandle: "source-0",
+                     
+animated: true
+                   },
+                   {
+                     id: 
+"e5",
+                     source: 
+"logic-1",
+                     target: 
+"cancel-1",
+                     
+sourceHandle: "source-1",
+                     
+animated: true
+                   }
+                 ]
+               }
+             }
+           },
+           include: {
+             nodes: true,
+             edges: true
+           }
+         })
+
+Unknown argument `animated`. 
+Available options are marked 
+with ?.
+    at 
+throwValidationException (E:\
+BST\projects\whatappos\backen
+d\node_modules\@prisma\client
+\src\runtime\core\errorRender
+ing\throwValidationException.
+ts:45:9)
+    at ei.handleRequestError 
+(E:\BST\projects\whatappos\ba
+ckend\node_modules\@prisma\cl
+ient\src\runtime\RequestHandl
+er.ts:202:7)
+    at 
+ei.handleAndLogRequestError (
+E:\BST\projects\whatappos\bac
+kend\node_modules\@prisma\cli
+ent\src\runtime\RequestHandle
+r.ts:174:12)
+    at ei.request (E:\BST\pro
+jects\whatappos\backend\node_
+modules\@prisma\client\src\ru
+ntime\RequestHandler.ts:143:1
+2)
+    at async a (E:\BST\projec
+ts\whatappos\backend\node_mod
+ules\@prisma\client\src\runti
+me\getPrismaClient.ts:833:24)
+    at async run (E:\BST\proj
+ects\whatappos\backend\script
+s\generateSalonFlow.ts:103:25
+) {
+  clientVersion: '6.19.2'
+}

@@ -1,0 +1,238 @@
+
+import prisma from '../config/database';
+import { MetaService } from '../integrations/MetaService';
+import { eventBus, SystemEvents } from '../events/eventBus';
+
+export class CampaignService {
+    async getAll(tenantId: string) {
+        return prisma.campaign.findMany({
+            where: { tenantId },
+            include: { _count: { select: { recipients: true } } },
+            orderBy: { createdAt: 'desc' },
+        });
+    }
+
+    async getById(id: string, tenantId: string) {
+        return prisma.campaign.findFirst({
+            where: { id, tenantId },
+            include: {
+                recipients: {
+                    include: {
+                        contact: {
+                            select: {
+                                name: true,
+                                phoneNumber: true
+                            }
+                        }
+                    }
+                }
+            },
+        });
+    }
+
+    async create(data: { name: string; templateId: string; tenantId: string; audience: { tagIds?: string[]; contactIds?: string[] }; templateParams?: string[]; scheduledAt?: string }) {
+        // Resolve audience: get contacts from tags or direct IDs
+        let contactIds: string[] = data.audience.contactIds || [];
+
+        if (data.audience.tagIds && data.audience.tagIds.length > 0) {
+            const tagContacts = await prisma.contactTag.findMany({
+                where: { tagId: { in: data.audience.tagIds } },
+                select: { contactId: true },
+            });
+            contactIds = [...new Set([...contactIds, ...tagContacts.map(tc => tc.contactId)])];
+        }
+
+        const campaign = await prisma.campaign.create({
+            data: {
+                name: data.name,
+                templateId: data.templateId,
+                tenantId: data.tenantId,
+                templateParams: data.templateParams || [],
+                scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
+                recipients: {
+                    createMany: {
+                        data: contactIds.map(contactId => ({ contactId })),
+                    },
+                },
+            },
+            include: { recipients: true },
+        });
+
+        return campaign;
+    }
+
+    async execute(campaignId: string, tenantId: string) {
+        const campaign = await prisma.campaign.findFirst({
+            where: { id: campaignId, tenantId },
+            include: { recipients: true },
+        });
+
+        if (!campaign) throw new Error('Campaign not found');
+
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+        if (!tenant?.accessToken || !tenant?.wabaId) {
+            throw new Error('Tenant Meta credentials not configured');
+        }
+
+        const template = await prisma.messageTemplate.findUnique({ where: { id: campaign.templateId } });
+        if (!template) throw new Error('Template not found');
+
+        await prisma.campaign.update({ where: { id: campaignId }, data: { status: 'RUNNING' } });
+
+        const metaService = new MetaService(tenant.accessToken, tenant.phoneNumberId || tenant.wabaId || '');
+        let totalSent = 0;
+        let totalFailed = 0;
+
+        for (const recipient of campaign.recipients) {
+            try {
+                const contact = await prisma.contact.findUnique({ where: { id: recipient.contactId } });
+                if (!contact) continue;
+
+                const params = campaign.templateParams as string[];
+                const components = params && params.length > 0 ? [
+                    {
+                        type: 'body',
+                        parameters: params.map(text => ({
+                            type: 'text',
+                            text
+                        }))
+                    }
+                ] : [];
+
+                const result = await metaService.sendTemplate(contact.phoneNumber, template.name, template.language, components);
+
+                await prisma.campaignRecipient.update({
+                    where: { id: recipient.id },
+                    data: {
+                        status: 'SENT',
+                        sentAt: new Date(),
+                        metaMessageId: result.messages?.[0]?.id
+                    },
+                });
+                totalSent++;
+            } catch (error: any) {
+                await prisma.campaignRecipient.update({
+                    where: { id: recipient.id },
+                    data: { status: 'FAILED', errorMessage: error.message },
+                });
+                totalFailed++;
+            }
+        }
+
+        await prisma.campaign.update({
+            where: { id: campaignId },
+            data: { status: 'COMPLETED', completedAt: new Date(), totalSent, totalFailed },
+        });
+
+        return { totalSent, totalFailed };
+    }
+
+    async handleStatusUpdate(metaMessageId: string, status: string) {
+        const normalizedStatus = status.toUpperCase();
+        console.log(`[CampaignService][StatusUpdate] Received status "${status}" for message: ${metaMessageId}`);
+
+        const recipient = await prisma.campaignRecipient.findUnique({
+            where: { metaMessageId },
+            include: { campaign: true }
+        });
+
+        if (!recipient) {
+            console.log(`[CampaignService][Mapping] No recipient found for wamid ${metaMessageId}. (Likely a regular chat)`);
+            return;
+        }
+
+        const campaignId = recipient.campaignId;
+        const tenantId = recipient.campaign.tenantId;
+
+        console.log(`[CampaignService][Mapping] Found Recipient for wamid ${metaMessageId} | Campaign: ${campaignId} | Contact: ${recipient.contactId}`);
+
+        try {
+            let updatePayload: any = null;
+
+            await prisma.$transaction(async (tx) => {
+                const currentRecipient = await tx.campaignRecipient.findUnique({
+                    where: { id: recipient.id },
+                    select: { deliveredAt: true, readAt: true, status: true }
+                });
+
+                if (!currentRecipient) return;
+
+                const updateData: any = { status: normalizedStatus };
+                const campaignUpdate: any = {};
+
+                // 1. Handle DELIVERED logic
+                if ((normalizedStatus === 'DELIVERED' || normalizedStatus === 'READ') && !currentRecipient.deliveredAt) {
+                    updateData.deliveredAt = new Date();
+                    campaignUpdate.totalDelivered = { increment: 1 };
+                    console.log(`[CampaignService][Mapping] wamid ${metaMessageId} -> Campaign ${campaignId}: Marking as DELIVERED`);
+                }
+
+                // 2. Handle READ logic
+                if (normalizedStatus === 'READ' && !currentRecipient.readAt) {
+                    updateData.readAt = new Date();
+                    campaignUpdate.totalRead = { increment: 1 };
+                    console.log(`[CampaignService][Mapping] wamid ${metaMessageId} -> Campaign ${campaignId}: Marking as READ`);
+                }
+
+                // Apply recipient update if status changed or timestamps added
+                if (Object.keys(updateData).length > 0) {
+                    await tx.campaignRecipient.update({
+                        where: { id: recipient.id },
+                        data: updateData
+                    });
+                }
+
+                // Apply campaign counters update if needed
+                if (Object.keys(campaignUpdate).length > 0) {
+                    await tx.campaign.update({
+                        where: { id: campaignId },
+                        data: campaignUpdate
+                    });
+
+                    updatePayload = {
+                        campaignId,
+                        ...campaignUpdate
+                    };
+                }
+            }, { timeout: 10000 }); // Increase timeout to 10s
+
+            // Emit event AFTER transaction commit to avoid race conditions
+            if (updatePayload) {
+                console.log(`[CampaignService] Transaction committed. Signaling update for Campaign ${campaignId}`);
+                eventBus.emitSystemEvent(SystemEvents.CAMPAIGN_UPDATED, tenantId, updatePayload);
+            }
+        } catch (error) {
+            console.error(`[CampaignService][Error] Failed to process status update for ${metaMessageId}:`, error);
+        }
+    }
+
+    async update(id: string, tenantId: string, data: any) {
+        // Only allow updating name and templateParams if not running
+        const campaign = await prisma.campaign.findFirst({ where: { id, tenantId } });
+        if (!campaign) throw new Error('Campaign not found');
+
+        if (campaign.status === 'RUNNING') {
+            throw new Error('Cannot update a running campaign');
+        }
+
+        return prisma.campaign.update({
+            where: { id },
+            data: {
+                name: data.name,
+                templateParams: data.templateParams,
+            }
+        });
+    }
+
+    async delete(id: string, tenantId: string) {
+        const campaign = await prisma.campaign.findFirst({ where: { id, tenantId } });
+        if (!campaign) throw new Error('Campaign not found');
+
+        // Delete recipients first (cascade might not be set in dev)
+        await prisma.campaignRecipient.deleteMany({ where: { campaignId: id } });
+
+        return prisma.campaign.delete({ where: { id } });
+    }
+}
+
+export const campaignService = new CampaignService();

@@ -1,0 +1,111 @@
+
+import prisma from '../config/database';
+
+export class ChatRepository {
+    async findConversations(tenantId: string) {
+        return prisma.conversation.findMany({
+            where: { tenantId },
+            include: {
+                contact: { include: { tags: { include: { tag: true } } } },
+                messages: { take: 1, orderBy: { createdAt: 'desc' } },
+            },
+            orderBy: { lastMessageAt: 'desc' },
+        });
+    }
+
+    async findConversationById(id: string, tenantId: string) {
+        return prisma.conversation.findFirst({
+            where: { id, tenantId },
+            include: {
+                contact: { include: { tags: { include: { tag: true } } } },
+                messages: { orderBy: { createdAt: 'asc' } },
+            },
+        });
+    }
+
+    async findOrCreateConversation(contactId: string, tenantId: string) {
+        let conversation = await prisma.conversation.findFirst({
+            where: { contactId, tenantId, status: 'OPEN' },
+        });
+
+        if (!conversation) {
+            conversation = await prisma.conversation.create({
+                data: { contactId, tenantId },
+            });
+        }
+
+        return conversation;
+    }
+
+    async createMessage(data: {
+        conversationId: string;
+        tenantId: string;
+        senderId?: string;
+        content: string;
+        type: string;
+        direction: string;
+        metaMessageId?: string;
+    }) {
+        const message = await prisma.message.create({ data });
+
+        // Update conversation lastMessageAt
+        await prisma.conversation.update({
+            where: { id: data.conversationId },
+            data: { lastMessageAt: new Date() },
+        });
+
+        return message;
+    }
+
+    async updateMessageMetaId(id: string, metaMessageId: string) {
+        return prisma.message.update({
+            where: { id },
+            data: { metaMessageId },
+        });
+    }
+
+    async updateMessageStatus(idOrMetaId: string, status: string, isLocalId: boolean = false) {
+        if (isLocalId) {
+            return prisma.message.update({
+                where: { id: idOrMetaId },
+                data: { status },
+            });
+        }
+        return prisma.message.updateMany({
+            where: { metaMessageId: idOrMetaId },
+            data: { status },
+        });
+    }
+
+    async findMessages(conversationId: string, tenantId: string) {
+        return prisma.message.findMany({
+            where: { conversationId, tenantId },
+            orderBy: { createdAt: 'asc' }
+        });
+    }
+
+    async countUnread(conversationId: string, tenantId: string) {
+        return prisma.message.count({
+            where: {
+                conversationId,
+                tenantId,
+                direction: 'INBOUND',
+                status: { notIn: ['READ', 'read'] }
+            }
+        });
+    }
+
+    async markMessagesAsRead(conversationId: string, tenantId: string) {
+        return prisma.message.updateMany({
+            where: {
+                conversationId,
+                tenantId,
+                direction: 'INBOUND',
+                status: { notIn: ['READ', 'read'] }
+            },
+            data: { status: 'READ' }
+        });
+    }
+}
+
+export const chatRepository = new ChatRepository();

@@ -1,0 +1,44 @@
+﻿Γ£à Connected to Database
+[Bootstrap] Event listeners registered:
+  Γ£ô FlowExecutor (MESSAGE_RECEIVED, ORDER_CREATED, APPOINTMENT_CREATED, TAG_ADDED)
+  Γ£ô WebhookService (all system events)
+Γ£à Event listeners bootstrapped
+node.exe : Error: listen 
+EADDRINUSE: address already 
+in use :::3000
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~
+    + CategoryInfo           
+   : NotSpecified: (Error:   
+  listen E... in use :::30   
+ 00:String) [], RemoteExc    
+eption
+    + FullyQualifiedErrorId  
+   : NativeCommandError
+ 
+    at 
+Server.setupListenHandle [as 
+_listen2] (node:net:1940:16)
+    at listenInCluster 
+(node:net:1997:12)
+    at Server.listen 
+(node:net:2102:7)
+    at app.listen (E:\BST\pro
+jects\whatappos\backend\node_
+modules\express\lib\applicati
+on.js:635:24)
+    at bootstrap (E:\BST\proj
+ects\whatappos\backend\src\se
+rver.ts:18:13) {
+  code: 'EADDRINUSE',
+  errno: -4091,
+  syscall: 'listen',
+  address: '::',
+  port: 3000
+}
