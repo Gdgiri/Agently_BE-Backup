@@ -14,10 +14,34 @@ const app: Express = express();
 
 // Middlewares
 app.use(helmet());
+const allowedOrigins = [
+    'https://agently-fe.vercel.app',
+    'http://localhost:8000',
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://127.0.0.1:8000',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:3001'
+];
+
+if (process.env.FRONTEND_URL) {
+    allowedOrigins.push(process.env.FRONTEND_URL);
+}
+
 app.use(cors({
-    origin: process.env.NODE_ENV === 'production'
-        ? [process.env.FRONTEND_URL].filter(Boolean) as string[]
-        : ['http://localhost:8000', 'http://localhost:5173', 'http://localhost:3000', 'http://localhost:3001', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173', 'http://127.0.0.1:3000', 'http://127.0.0.0:3001'],
+    origin: (origin, callback) => {
+        // Allow requests with no origin (like mobile apps or curl requests)
+        if (!origin) return callback(null, true);
+
+        if (allowedOrigins.indexOf(origin) !== -1 || allowedOrigins.some(ao => origin.startsWith(ao))) {
+            callback(null, true);
+        } else {
+            console.log(`[CORS] Rejected Origin: ${origin}`);
+            callback(new Error('Not allowed by CORS'));
+        }
+    },
     credentials: true,
 }));
 

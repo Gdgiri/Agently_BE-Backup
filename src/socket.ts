@@ -19,10 +19,24 @@ export class SocketService {
     public init(server: HttpServer) {
         this.io = new SocketServer(server, {
             cors: {
-                origin: process.env.NODE_ENV === 'production'
-                    ? [process.env.FRONTEND_URL].filter(Boolean) as string[]
-                    : ['http://localhost:8000', 'http://localhost:5173', 'http://localhost:3000', 'http://localhost:3001', 'http://127.0.0.1:8000', 'http://127.0.0.1:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:3001'],
-                methods: ['GET', 'POST']
+                origin: (origin, callback) => {
+                    const origins = [
+                        'https://agently-fe.vercel.app',
+                        'http://localhost:8000',
+                        'http://localhost:5173',
+                        'http://localhost:3000',
+                        'http://localhost:3001'
+                    ];
+                    if (process.env.FRONTEND_URL) origins.push(process.env.FRONTEND_URL);
+
+                    if (!origin || origins.indexOf(origin) !== -1) {
+                        callback(null, true);
+                    } else {
+                        callback(new Error('Not allowed by CORS'));
+                    }
+                },
+                methods: ['GET', 'POST'],
+                credentials: true
             }
         });
 
