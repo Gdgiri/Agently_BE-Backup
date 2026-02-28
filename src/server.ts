@@ -1,3 +1,5 @@
+import dotenv from 'dotenv';
+dotenv.config();
 
 import app from './app';
 import { PrismaClient } from '@prisma/client';
@@ -12,7 +14,8 @@ const httpServer = createServer(app);
 async function bootstrap() {
     try {
         await prisma.$connect();
-        console.log('✅ Connected to Database at', new Date().toISOString());
+        console.log('✅ Connected to Database');
+        console.log('📡 Meta Verify Token loaded:', process.env.META_VERIFY_TOKEN ? 'YES' : 'MISSING ❌');
 
         // Initialize event-driven services
         bootstrapEventListeners();

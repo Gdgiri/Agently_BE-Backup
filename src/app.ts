@@ -8,8 +8,6 @@ import { globalErrorHandler } from './middlewares/errorHandler';
 import routes from './routes';
 import publicRoutes from './routes/public';
 
-dotenv.config();
-
 const app: Express = express();
 
 // Middlewares

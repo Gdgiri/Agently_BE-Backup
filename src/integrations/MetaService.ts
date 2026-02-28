@@ -182,8 +182,18 @@ export class MetaService {
         }
     }
 
-    async sendInteractiveButtons(to: string, data: { body: string; buttons: { id: string; title: string }[]; header?: string; footer?: string }) {
+    async sendInteractiveButtons(to: string, data: { body: string; buttons: { id: string; title: string }[]; header?: string; footer?: string; mediaUrl?: string; headerType?: string }) {
         try {
+            let header: any = undefined;
+            if (data.mediaUrl && data.headerType && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerType)) {
+                header = {
+                    type: data.headerType.toLowerCase(),
+                    [data.headerType.toLowerCase()]: { link: data.mediaUrl }
+                };
+            } else if (data.header) {
+                header = { type: 'text', text: data.header };
+            }
+
             const payload = {
                 messaging_product: 'whatsapp',
                 recipient_type: 'individual',
@@ -191,7 +201,7 @@ export class MetaService {
                 type: 'interactive',
                 interactive: {
                     type: 'button',
-                    header: data.header ? { type: 'text', text: data.header } : undefined,
+                    header,
                     body: { text: data.body },
                     footer: data.footer ? { text: data.footer } : undefined,
                     action: {
@@ -210,8 +220,18 @@ export class MetaService {
         }
     }
 
-    async sendInteractiveList(to: string, data: { body: string; buttonName: string; sections: { title?: string; rows: { id: string; title: string; description?: string }[] }[]; header?: string; footer?: string }) {
+    async sendInteractiveList(to: string, data: { body: string; buttonName: string; sections: { title?: string; rows: { id: string; title: string; description?: string }[] }[]; header?: string; footer?: string; mediaUrl?: string; headerType?: string }) {
         try {
+            let header: any = undefined;
+            if (data.mediaUrl && data.headerType && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerType)) {
+                header = {
+                    type: data.headerType.toLowerCase(),
+                    [data.headerType.toLowerCase()]: { link: data.mediaUrl }
+                };
+            } else if (data.header) {
+                header = { type: 'text', text: data.header };
+            }
+
             const payload = {
                 messaging_product: 'whatsapp',
                 recipient_type: 'individual',
@@ -219,7 +239,7 @@ export class MetaService {
                 type: 'interactive',
                 interactive: {
                     type: 'list',
-                    header: data.header ? { type: 'text', text: data.header } : undefined,
+                    header,
                     body: { text: data.body },
                     footer: data.footer ? { text: data.footer } : undefined,
                     action: {
@@ -232,6 +252,45 @@ export class MetaService {
             return response.data;
         } catch (error: any) {
             console.error('Meta API Error (Interactive List):', error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    async sendInteractiveCTA(to: string, data: { body: string; buttonLabel: string; url: string; header?: string; footer?: string; mediaUrl?: string; headerType?: string }) {
+        try {
+            let header: any = undefined;
+            if (data.mediaUrl && data.headerType && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerType)) {
+                header = {
+                    type: data.headerType.toLowerCase(),
+                    [data.headerType.toLowerCase()]: { link: data.mediaUrl }
+                };
+            } else if (data.header) {
+                header = { type: 'text', text: data.header };
+            }
+
+            const payload = {
+                messaging_product: 'whatsapp',
+                recipient_type: 'individual',
+                to,
+                type: 'interactive',
+                interactive: {
+                    type: 'cta_url',
+                    header,
+                    body: { text: data.body },
+                    footer: data.footer ? { text: data.footer } : undefined,
+                    action: {
+                        name: 'cta_url',
+                        parameters: {
+                            display_text: data.buttonLabel,
+                            url: data.url
+                        }
+                    }
+                }
+            };
+            const response = await axios.post(`${this.baseUrl}/${this.phoneNumberId}/messages`, payload, { headers: this.getHeaders() });
+            return response.data;
+        } catch (error: any) {
+            console.error('Meta API Error (Interactive CTA):', error.response?.data || error.message);
             throw error;
         }
     }

@@ -45,53 +45,56 @@ export class WhatsAppWebhookHandler {
                 return res.sendStatus(404);
             }
 
-            for (const entry of body.entry) {
-                const wabaId = entry.id;
+            // 💡 Process in background to respond to Meta immediately and avoid timeouts
+            // Meta expects a 200 OK within a few seconds.
+            setImmediate(async () => {
+                try {
+                    for (const entry of body.entry) {
+                        for (const change of entry.changes) {
+                            if (change.field !== 'messages') continue;
+                            const value = change.value;
 
-                for (const change of entry.changes) {
-                    if (change.field !== 'messages') continue;
+                            if (value.messages) {
+                                for (const message of value.messages) {
+                                    const from = message.from;
+                                    let content = '';
 
-                    const value = change.value;
+                                    let interactiveData: any = {};
+                                    if (message.type === 'interactive') {
+                                        const interactive = message.interactive;
+                                        if (interactive.type === 'button_reply') {
+                                            content = interactive.button_reply.title || interactive.button_reply.id;
+                                            interactiveData = { buttonId: interactive.button_reply.id };
+                                        } else if (interactive.type === 'list_reply') {
+                                            content = interactive.list_reply.title || interactive.list_reply.id;
+                                            interactiveData = { buttonId: interactive.list_reply.id };
+                                        } else if (interactive.type === 'nfm_reply') {
+                                            const responseJson = JSON.parse(interactive.nfm_reply.response_json);
+                                            content = `[Flow Response] ${JSON.stringify(responseJson)}`;
+                                        }
+                                    } else {
+                                        content = message.caption || message.text?.body || '[Media]';
+                                    }
 
-                    // Handle inbound messages
-                    if (value.messages) {
-                        for (const message of value.messages) {
-                            const from = message.from;
-                            let content = '';
+                                    const metaMessageId = message.id;
+                                    const wabaId = entry.id;
 
-                            if (message.type === 'text') {
-                                content = message.text?.body || '';
-                            } else if (message.type === 'interactive') {
-                                const interactive = message.interactive;
-                                if (interactive.type === 'button_reply') {
-                                    content = interactive.button_reply.title || interactive.button_reply.id;
-                                } else if (interactive.type === 'list_reply') {
-                                    content = interactive.list_reply.title || interactive.list_reply.id;
-                                } else if (interactive.type === 'nfm_reply') {
-                                    // WhatsApp Flows Response
-                                    const responseJson = JSON.parse(interactive.nfm_reply.response_json);
-                                    content = `[Flow Response] ${JSON.stringify(responseJson)}`;
+                                    console.log(`[Webhook] Processing background message: type=${message.type}, content="${content}"`);
+                                    await chatService.handleInboundMessage(wabaId, from, content, metaMessageId, interactiveData);
                                 }
-                            } else {
-                                content = message.caption || '[Media]';
                             }
 
-                            const metaMessageId = message.id;
-
-                            console.log(`[Webhook] Processing message type: ${message.type}, content: "${content}"`);
-                            await chatService.handleInboundMessage(wabaId, from, content, metaMessageId);
+                            if (value.statuses) {
+                                for (const status of value.statuses) {
+                                    await chatService.handleStatusUpdate(status.id, status.status);
+                                }
+                            }
                         }
                     }
-
-                    // Handle status updates
-                    if (value.statuses) {
-                        for (const status of value.statuses) {
-                            console.log(`[Webhook][Status] ID: ${status.id}, Status: ${status.status}, Errors: ${JSON.stringify(status.errors || [])}`);
-                            await chatService.handleStatusUpdate(status.id, status.status);
-                        }
-                    }
+                } catch (err) {
+                    console.error('[Webhook] Background processing error:', err);
                 }
-            }
+            });
 
             res.sendStatus(200);
         } catch (error) {

@@ -97,7 +97,9 @@ export class ChatService {
                             body: content,
                             buttons: options.buttons,
                             header: options.header,
-                            footer: options.footer
+                            footer: options.footer,
+                            mediaUrl: options.mediaUrl,
+                            headerType: options.headerType
                         });
                     } else if (type === 'INTERACTIVE_LIST') {
                         result = await meta.sendInteractiveList(to, {
@@ -105,8 +107,22 @@ export class ChatService {
                             buttonName: options.buttonName,
                             sections: options.sections,
                             header: options.header,
-                            footer: options.footer
+                            footer: options.footer,
+                            mediaUrl: options.mediaUrl,
+                            headerType: options.headerType
                         });
+                    } else if (type === 'INTERACTIVE_CTA') {
+                        result = await meta.sendInteractiveCTA(to, {
+                            body: content,
+                            buttonLabel: options.buttonLabel,
+                            url: options.url,
+                            header: options.header,
+                            footer: options.footer,
+                            mediaUrl: options.mediaUrl,
+                            headerType: options.headerType
+                        });
+                    } else if (type === 'TEMPLATE') {
+                        result = await meta.sendTemplate(to, options.templateName, options.languageCode || 'en_US', options.components || []);
                     } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(type)) {
                         result = await meta.sendMedia(to, type.toLowerCase() as any, options.mediaUrl, content);
                     }
@@ -131,7 +147,7 @@ export class ChatService {
         return transformed;
     }
 
-    async handleInboundMessage(wabaId: string, from: string, messageBody: string, metaMessageId: string) {
+    async handleInboundMessage(wabaId: string, from: string, messageBody: string, metaMessageId: string, interactiveData: any = {}) {
         console.log(`[ChatService] Incoming message: from=${from}, wabaId=${wabaId}, body="${messageBody}"`);
 
         // Resolve tenant by wabaId
@@ -167,7 +183,8 @@ export class ChatService {
         // Emit event for real-time UI
         const eventPayload = {
             ...this.transformMessage(message),
-            contactId: contact.id
+            contactId: contact.id,
+            ...interactiveData
         };
 
         console.log(`[ChatService] Emitting MESSAGE_RECEIVED to EventBus for tenant ${tenant.id}`);

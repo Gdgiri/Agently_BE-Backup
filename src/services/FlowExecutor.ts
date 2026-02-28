@@ -1,6 +1,7 @@
 import prisma from '../config/database';
 import { eventBus, SystemEvents } from '../events/eventBus';
 import { chatService } from './chatService';
+import { SessionService } from './SessionService';
 
 export class FlowExecutor {
     constructor() {
@@ -10,25 +11,44 @@ export class FlowExecutor {
 
     private registerHandlers() {
         console.log('[FlowExecutor] Registering event handlers...');
-        eventBus.on(SystemEvents.MESSAGE_RECEIVED, (data) => {
+        eventBus.on(SystemEvents.MESSAGE_RECEIVED, async (data) => {
             console.log('[FlowExecutor] Received MESSAGE_RECEIVED event');
-            this.executeTrigger('INBOUND_MESSAGE', data);
+            await this.handleInbound(data);
         });
         eventBus.on(SystemEvents.ORDER_CREATED, (data) => this.executeTrigger('ORDER_CREATED', data));
-        eventBus.on(SystemEvents.APPOINTMENT_CREATED, (data) => this.executeTrigger('APPOINTMENT_CREATED', data));
         eventBus.on(SystemEvents.TAG_ADDED, (data) => this.executeTrigger('TAG_ADDED', data));
     }
 
-    private async executeTrigger(triggerType: string, data: any) {
-        console.log(`[FlowExecutor] 🔍 executeTrigger: ${triggerType}`, JSON.stringify(data));
+    private async handleInbound(data: any) {
         const { tenantId, payload } = data;
+        if (payload.direction?.toLowerCase() === 'outbound') return;
 
-        // Prevent bot loops: ignore outbound messages
-        if (payload.direction?.toLowerCase() === 'outbound') {
-            console.log(`[FlowExecutor] 🤖 Ignoring outbound message to prevent loops`);
-            return;
+        const contactId = payload.contactId;
+        const isInteractive = !!(payload.buttonId || payload.listId);
+        let triggered = false;
+
+        // 1. For Plain Text messages: Check for Keyword Triggers FIRST (allow "Start" to reset)
+        if (!isInteractive) {
+            triggered = await this.executeTrigger('INBOUND_MESSAGE', data);
         }
 
+        // 2. Resume session if no trigger matched (or if it's an interactive message)
+        if (!triggered) {
+            const activeSession = await SessionService.getActiveSession(contactId, tenantId);
+
+            if (activeSession) {
+                console.log(`[FlowExecutor] 🔄 Resuming session for contact ${contactId} at node ${activeSession.currentState.currentNodeId}`);
+                await this.resumeFlow(activeSession, payload);
+            } else if (isInteractive) {
+                // If it's an interactive message but no session found, we might want to check triggers as a fallback
+                // or just log it. Usually, interactive responses require a session.
+                await this.executeTrigger('INBOUND_MESSAGE', data);
+            }
+        }
+    }
+
+    private async executeTrigger(triggerType: string, data: any): Promise<boolean> {
+        const { tenantId, payload } = data;
         const messageText = payload.text || payload.content || '';
 
         try {
@@ -37,253 +57,334 @@ export class FlowExecutor {
                 include: { nodes: true, edges: true }
             });
 
-            console.log(`[FlowExecutor] ⚡ Evaluating ${flows.length} flows for ${triggerType} (Tenant: ${tenantId})`);
-
+            let triggered = false;
             for (const flow of flows) {
-                console.log(`[FlowExecutor] 🧐 Checking flow: "${flow.name}" (${flow.id})`);
-
-                // Find trigger node and check keyword/activation conditions
                 const triggerNode = flow.nodes.find((n: any) => n.data.type === 'trigger');
-
-                if (!triggerNode) {
-                    console.warn(`[FlowExecutor] ⚠️ Flow "${flow.name}" has no trigger node`);
-                    continue;
-                }
+                if (!triggerNode) continue;
 
                 if (triggerType === 'INBOUND_MESSAGE') {
-                    const data = triggerNode.data as any;
-                    const config = data.config || data;
-                    const keyword = config.keyword || config.targetKeyword;
+                    const config = triggerNode.data as any;
+                    const keyword = (config.keyword || config.targetKeyword || '').trim().toLowerCase();
+                    const triggerMode = config.triggerMode || 'exact'; // 'exact' or 'contains'
+                    const incomingText = messageText.toLowerCase().trim();
 
-                    console.log(`[FlowExecutor]   - Required Keyword: ${keyword || 'MISSING'}, Input: "${messageText}"`);
+                    if (!keyword) continue;
 
-                    if (!keyword || !messageText.toLowerCase().includes(keyword.toLowerCase())) {
-                        console.log(`[FlowExecutor]   ❌ Mismatch or missing keyword for flow "${flow.name}"`);
-                        continue;
-                    }
+                    if (triggerMode === 'exact' && incomingText !== keyword) continue;
+                    if (triggerMode === 'contains' && !incomingText.includes(keyword)) continue;
                 }
 
-                console.log(`[FlowExecutor]   ✅ Match! Triggering flow "${flow.name}"`);
-                this.runFlow(flow, payload).catch(err => {
-                    console.error(`[FlowExecutor] 💥 Error running flow ${flow.id}:`, err);
-                });
+                console.log(`[FlowExecutor] ✅ Triggering flow "${flow.name}"`);
+                // Terminate any existing sessions before starting new flow
+                await SessionService.terminateActiveSessions(payload.contactId, tenantId);
+                await this.runFlow(flow, payload);
+                triggered = true;
+                break; // 💡 Only trigger the first matching flow to prevent conflicts
             }
+            return triggered;
         } catch (error) {
-            console.error('[FlowExecutor] ❌ Trigger execution failed:', error);
+            console.error('[FlowExecutor] Trigger execution failed:', error);
+            return false;
         }
     }
 
     private async runFlow(flow: any, initialPayload: any) {
-        console.log(`[FlowExecutor] 🟢 Starting execution: ${flow.name}`);
-
         const triggerNode = flow.nodes.find((n: any) => n.data.type === 'trigger');
-        if (!triggerNode) {
-            console.warn(`[FlowExecutor] No trigger node found for flow ${flow.id}`);
-            return;
-        }
+        if (!triggerNode) return;
 
-        // Find the node connected directly to the trigger
         const nextNodeId = this.findNextNode(triggerNode.id, flow);
-        if (!nextNodeId) {
-            console.warn(`[FlowExecutor] Flow ${flow.id} has no nodes connected to trigger`);
-            return;
-        }
-
-        const firstActionNode = flow.nodes.find((n: any) => n.id === nextNodeId);
-        if (firstActionNode) {
-            await this.executeNode(firstActionNode, flow, initialPayload);
+        if (nextNodeId) {
+            const firstNode = flow.nodes.find((n: any) => n.id === nextNodeId);
+            await this.executeNode(firstNode, flow, initialPayload, {});
         }
     }
 
-    private async interpolate(text: string, contactId: string, tenantId: string): Promise<string> {
-        if (!text) return '';
+    private async resumeFlow(session: any, payload: any) {
+        const flow = session.flow;
+        // The current node in the session is the node we WERE waiting at.
+        // For an input node, we now have the reply.
+        const currentNode = flow.nodes.find((n: any) => n.id === session.currentState.currentNodeId);
+        if (!currentNode) return;
 
+        const variables = session.currentState.variables || {};
+        const nodeType = currentNode.data.type || '';
+
+        // Handle interaction response
+        if (nodeType.startsWith('interaction_input')) {
+            const varName = currentNode.data.variable || 'last_input';
+            variables[varName] = payload.text || payload.content;
+            console.log(`[FlowExecutor] 💾 Saved variable: ${varName} = ${variables[varName]}`);
+        }
+
+        // Logic nodes might also resume if they were waiting for a keyword but didn't match immediately
+        // but usually they execute instantly on the message that triggered them.
+
+        // Find next node from the interaction node based on user response
+        const handle = await this.getHandleForPayload(currentNode, payload);
+        const nextNodeId = this.findNextNode(currentNode.id, flow, handle);
+        if (nextNodeId) {
+            const nextNode = flow.nodes.find((n: any) => n.id === nextNodeId);
+            await this.executeNode(nextNode, flow, payload, variables);
+        } else {
+            // End of flow
+            await SessionService.completeSession(session.id);
+            console.log(`[FlowExecutor] 🏁 Flow completed for contact ${payload.contactId}`);
+        }
+    }
+
+    private async getHandleForPayload(node: any, payload: any): Promise<string | undefined> {
+        const text = (payload.text || payload.content || '').toLowerCase().trim();
+        const buttonId = payload.buttonId || payload.id;
+        const type = node.data.type;
+        const interactionType = node.data.interactionType || type.replace('interaction_', '');
+
+        console.log(`[FlowExecutor] 🔍 Finding handle for interaction: ${interactionType}, buttonId: ${buttonId}, text: ${text}`);
+
+        if (interactionType === 'BUTTONS' || interactionType === 'BUTTON' || interactionType === 'interaction_buttons' || type === 'bot_interactive') {
+            const buttons = node.data.buttons || [];
+
+            // 1. Try to match by Button ID (Payload)
+            if (buttonId) {
+                const matchIndex = buttons.findIndex((b: any) => b.id === buttonId);
+                if (matchIndex !== -1) {
+                    const id = buttons[matchIndex].id || matchIndex.toString();
+                    return `button-${id}`;
+                }
+            }
+
+            // 2. Try to match by Text (Fallback)
+            const matchIndex = buttons.findIndex((b: any) =>
+                b.title?.toLowerCase() === text || b.label?.toLowerCase() === text || b.id?.toLowerCase() === text
+            );
+            if (matchIndex !== -1) {
+                const id = buttons[matchIndex].id || matchIndex.toString();
+                return `button-${id}`;
+            }
+        } else if (interactionType === 'LIST' || interactionType === 'interaction_list') {
+            // Lists in this UI typically have a single "default" output handle 'list-menu' 
+            // unless the user designed specialized branching, but our Nodes.tsx shows id="list-menu"
+            return 'list-menu';
+        }
+
+        return undefined;
+    }
+
+    private async interpolate(text: string, contactId: string, tenantId: string, sessionVars: any): Promise<string> {
+        if (!text) return '';
+        let interpolated = text;
+
+        // Session Variables: {{var_name}}
+        for (const [key, value] of Object.entries(sessionVars)) {
+            interpolated = interpolated.replace(new RegExp(`{{${key}}}`, 'g'), String(value));
+        }
+
+        // System Variables: {first_name}, etc.
         try {
-            const prisma = (await import('../config/database')).default;
             const contact = await prisma.contact.findFirst({
                 where: { id: contactId, tenantId },
                 include: { tenant: true }
-            }) as any;
-
-            if (!contact) return text;
-
-            const nameParts = (contact.name || 'Friend').split(' ');
-            const firstName = nameParts[0];
-            const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : '';
-
-            const variables: Record<string, string> = {
-                '{first_name}': firstName,
-                '{last_name}': lastName,
-                '{full_name}': contact.name || 'Friend',
-                '{phone_number}': contact.phoneNumber,
-                '{email}': contact.email || '',
-                '{country}': contact.tenant?.country || 'US',
-                '{language_code}': 'en',
-                '{website}': ''
-            };
-
-            let interpolated = text;
-            for (const [key, value] of Object.entries(variables)) {
-                interpolated = interpolated.replace(new RegExp(key, 'g'), value);
+            });
+            if (contact) {
+                const nameParts = (contact.name || 'Friend').split(' ');
+                const sysVars: Record<string, string> = {
+                    '{first_name}': nameParts[0],
+                    '{full_name}': contact.name || 'Friend',
+                    '{phone_number}': contact.phoneNumber
+                };
+                for (const [key, value] of Object.entries(sysVars)) {
+                    interpolated = interpolated.replace(new RegExp(key, 'g'), value);
+                }
             }
-            return interpolated;
-        } catch (e) {
-            console.error('[FlowExecutor] Interpolation error:', e);
-            return text;
-        }
+        } catch (e) { }
+
+        return interpolated;
     }
 
-    private async executeNode(node: any, flow: any, payload: any) {
-        const semanticType = node.data.type || node.data.label?.toLowerCase() || 'unknown';
+    private async executeNode(node: any, flow: any, payload: any, variables: any) {
+        const type = node.data.type || '';
         const contactId: string = payload.contactId;
         const tenantId: string = flow.tenantId;
 
-        console.log(`[FlowExecutor] ⏩ Node ${node.id} [${semanticType}]`);
+        console.log(`[FlowExecutor] ⏩ Executing Node: ${node.id} (${type})`);
 
         try {
-            switch (semanticType) {
-                case 'message':
-                case 'msg':
-                    const rawText = node.data.messageText || node.data.text || node.data.description;
-                    const content = await this.interpolate(rawText, contactId, tenantId);
-
-                    if (content && payload.conversationId) {
-                        const messageType = node.data.messageType || 'TEXT';
-                        const options: any = {
-                            mediaUrl: node.data.mediaUrl,
-                            buttons: node.data.buttons, // [{ id: '1', title: 'Yes' }]
-                            header: await this.interpolate(node.data.header, contactId, tenantId),
-                            footer: await this.interpolate(node.data.footer, contactId, tenantId),
-                            sections: node.data.sections,
-                            buttonName: node.data.buttonName
-                        };
-
-                        console.log(`[FlowExecutor] ✉️ Sending ${messageType} message via ChatService`);
-                        await chatService.sendMessage(payload.conversationId, content, messageType, tenantId, options);
-                    }
-                    break;
-
-                case 'logic':
-                case 'split':
-                case 'choice':
-                    const messageText = (payload.text || payload.content || '').toLowerCase().trim();
-                    const conditions = node.data.conditions || [];
-
-                    let matchedHandle = null;
-                    for (let i = 0; i < conditions.length; i++) {
-                        const cond = conditions[i];
-                        const keywords = (cond.value || '').toLowerCase().split(',').map((k: string) => k.trim());
-
-                        if (keywords.some((k: string) => messageText.includes(k))) {
-                            matchedHandle = `source-${i}`;
-                            console.log(`[FlowExecutor] 🎯 Logical match: "${matchedHandle}" for input "${messageText}"`);
-                            break;
-                        }
-                    }
-
-                    if (matchedHandle) {
-                        const targetId = this.findNextNode(node.id, flow, matchedHandle);
-                        if (targetId) {
-                            const nextNode = flow.nodes.find((n: any) => n.id === targetId);
-                            await this.executeNode(nextNode, flow, payload);
-                        }
-                        return; // Choice logic defines the path, don't follow default edge
-                    }
-                    break;
-
-                case 'delay':
-                case 'clock':
-                    const seconds = node.data.delaySeconds || node.data.config?.delayAmount || 1;
-                    console.log(`[FlowExecutor] ⏳ Delaying for ${seconds}s...`);
-                    await new Promise(resolve => setTimeout(resolve, seconds * 1000));
-                    break;
-
-                case 'action':
-                case 'tag':
-                    console.log(`[FlowExecutor] 🛠️ Executing action: ${node.data.config?.action || node.data.description || 'unspecified'}`);
-                    const actionName = node.data.config?.action || node.data.description;
-
-                    if (contactId && actionName) {
-                        try {
-                            const { contactService, tagService } = await import('./contactService');
-
-                            // Find or create the tag
-                            let tag = await tagService.getAll(flow.tenantId).then(tags => tags.find(t => t.name.toLowerCase() === actionName.toLowerCase()));
-                            if (!tag) {
-                                tag = await tagService.create({ name: actionName, tenantId: flow.tenantId });
-                            }
-
-                            await contactService.addTag(contactId, tag.id, flow.tenantId);
-                            console.log(`[FlowExecutor] ✅ Tag "${actionName}" added to contact ${contactId}`);
-                        } catch (err) {
-                            console.error('[FlowExecutor] Failed to add tag in flow:', err);
-                        }
-                    }
-                    break;
-
-                case 'flow':
-                    console.log(`[FlowExecutor] 🌊 Sending WhatsApp Flow: ${node.data.flowId}`);
-                    if (payload.conversationId) {
-                        const prisma = (await import('../config/database')).default;
-                        const tenantData = await prisma.tenant.findUnique({
-                            where: { id: flow.tenantId },
-                            select: { phoneNumberId: true, accessToken: true }
-                        });
-
-                        if (tenantData?.phoneNumberId && tenantData?.accessToken) {
-                            const { MetaService } = await import('../integrations/MetaService');
-                            const meta = new MetaService(tenantData.accessToken, tenantData.phoneNumberId);
-
-                            const conv = await prisma.conversation.findUnique({
-                                where: { id: payload.conversationId },
-                                include: { contact: true }
-                            });
-
-                            let initialData = {};
-                            try {
-                                if (typeof node.data.initialData === 'string') {
-                                    initialData = JSON.parse(node.data.initialData);
-                                } else if (typeof node.data.initialData === 'object') {
-                                    initialData = node.data.initialData || {};
-                                }
-                            } catch (e) {
-                                console.warn('[FlowExecutor] Failed to parse initialData JSON:', e);
-                            }
-
-                            if (conv?.contact?.phoneNumber) {
-                                await meta.sendFlow(conv.contact.phoneNumber, {
-                                    flowId: node.data.flowId,
-                                    flowCta: node.data.flowCta || 'Open Flow',
-                                    screen: node.data.screen,
-                                    data: initialData,
-                                    header: node.data.header,
-                                    body: node.data.messageText || 'Please click the button below to continue.',
-                                    footer: node.data.footer,
-                                    mode: node.data.mode || 'published'
-                                });
-                            }
-                        }
-                    }
-                    break;
-
-                default:
-                    console.warn(`[FlowExecutor] ⚠️ Unknown node type: ${semanticType}`);
+            // 1. ACTION NODES (Instant)
+            if (type === 'action' || type.startsWith('action_') || type === 'bot_simple' || type === 'bot_media' || type === 'bot_template') {
+                await this.handleActionNode(node, flow, payload, variables);
+                // Continue execution
+                const nextId = this.findNextNode(node.id, flow);
+                if (nextId) {
+                    const nextNode = flow.nodes.find((n: any) => n.id === nextId);
+                    await this.executeNode(nextNode, flow, payload, variables);
+                }
             }
-
-            // Standard traversal for nodes without internal branching logic (like choice)
-            const nextNodeId = this.findNextNode(node.id, flow);
-            if (nextNodeId) {
-                const nextNode = flow.nodes.find((n: any) => n.id === nextNodeId);
-                await this.executeNode(nextNode, flow, payload);
+            // 2. INTERACTION NODES (Pause)
+            else if (type === 'interaction' || type.startsWith('interaction_') || type === 'bot_interactive') {
+                await this.handleInteractionNode(node, flow, payload, variables);
+                // PAUSE execution by returning. Flow will resume on next message.
+            }
+            // 3. FLOW CONTROL NODES
+            else if (type === 'flow' || type.startsWith('flow_')) {
+                await this.handleFlowControlNode(node, flow, payload, variables);
+            }
+            // FALLBACK for legacy nodes
+            else {
+                await this.handleLegacyNode(node, flow, payload, variables);
             }
         } catch (err) {
             console.error(`[FlowExecutor] Node execution error [${node.id}]:`, err);
         }
     }
 
+    private async handleActionNode(node: any, flow: any, payload: any, variables: any) {
+        const type = node.data.type;
+        const actionType = node.data.actionType || type.replace('action_', '');
+        const content = await this.interpolate(node.data.messageText || node.data.text, payload.contactId, flow.tenantId, variables);
+
+        console.log(`[FlowExecutor] 🎬 Handling Action: ${actionType}`);
+
+        switch (actionType) {
+            case 'text':
+            case 'action_text':
+            case 'bot_simple':
+                await chatService.sendMessage(payload.conversationId, content, 'TEXT', flow.tenantId);
+                break;
+            case 'media':
+            case 'image':
+            case 'action_image':
+            case 'bot_media':
+                const mediaType = node.data.headerType || 'IMAGE';
+                await chatService.sendMessage(payload.conversationId, content, mediaType, flow.tenantId, {
+                    mediaUrl: node.data.mediaUrl,
+                    caption: await this.interpolate(node.data.caption || '', payload.contactId, flow.tenantId, variables)
+                });
+                break;
+            case 'webhook':
+            case 'action_webhook':
+                console.log(`[FlowExecutor] 🌐 Calling Webhook: ${node.data.url}`);
+                // Implement fetch call here
+                break;
+            case 'template':
+            case 'action_template':
+            case 'bot_template':
+                console.log(`[FlowExecutor] 📋 Raw Template Node Data:`, JSON.stringify(node.data));
+                const templateParams = node.data.templateParams || {};
+                const bodyParams = [];
+
+                // Sort parameters numerically to match Meta's {{1}}, {{2}} order
+                const paramKeys = Object.keys(templateParams)
+                    .map(Number)
+                    .filter(n => !isNaN(n))
+                    .sort((a, b) => a - b);
+
+                for (const key of paramKeys) {
+                    const rawValue = templateParams[key];
+                    const resolvedValue = await this.interpolate(rawValue, payload.contactId, flow.tenantId, variables);
+                    bodyParams.push({ type: 'text', text: resolvedValue });
+                }
+
+                const components = [];
+                if (bodyParams.length > 0) {
+                    components.push({
+                        type: 'body',
+                        parameters: bodyParams
+                    });
+                }
+
+                console.log(`[FlowExecutor] 🧩 Template Components:`, JSON.stringify(components));
+
+                await chatService.sendMessage(payload.conversationId, '', 'TEMPLATE', flow.tenantId, {
+                    templateName: node.data.templateName,
+                    languageCode: node.data.languageCode || 'en_US',
+                    components: components
+                });
+                break;
+        }
+    }
+
+    private async handleInteractionNode(node: any, flow: any, payload: any, variables: any) {
+        const type = node.data.type;
+        const interactionType = node.data.interactionType || type.replace('interaction_', '');
+        const content = await this.interpolate(node.data.messageText || node.data.question || '', payload.contactId, flow.tenantId, variables);
+
+        console.log(`[FlowExecutor] 💬 Handling Interaction: ${interactionType}`);
+
+        if (interactionType === 'BUTTONS' || interactionType === 'interaction_buttons' || type === 'bot_interactive') {
+            const buttons = node.data.buttons || [];
+            const urlButton = buttons.find((b: any) => b.url);
+
+            if (urlButton) {
+                // Meta only supports ONE CTA URL button.
+                console.log(`[FlowExecutor] 🔗 URL Button detected, using INTERACTIVE_CTA`);
+                await chatService.sendMessage(payload.conversationId, content, 'INTERACTIVE_CTA', flow.tenantId, {
+                    buttonLabel: urlButton.title,
+                    url: await this.interpolate(urlButton.url, payload.contactId, flow.tenantId, variables),
+                    header: node.data.headerText,
+                    footer: node.data.footerText,
+                    mediaUrl: node.data.mediaUrl,
+                    headerType: node.data.headerType
+                });
+            } else {
+                await chatService.sendMessage(payload.conversationId, content, 'INTERACTIVE_BUTTON', flow.tenantId, {
+                    buttons: buttons.map((b: any, i: number) => ({ id: b.id || `btn_${i}`, title: b.label || b.title })),
+                    header: node.data.headerText,
+                    footer: node.data.footerText,
+                    mediaUrl: node.data.mediaUrl,
+                    headerType: node.data.headerType
+                });
+            }
+        } else if (interactionType === 'CTA') {
+            await chatService.sendMessage(payload.conversationId, content, 'INTERACTIVE_CTA', flow.tenantId, {
+                buttonLabel: node.data.ctaLabel || 'Visit Website',
+                url: await this.interpolate(node.data.ctaUrl || '', payload.contactId, flow.tenantId, variables),
+                header: node.data.headerText,
+                footer: node.data.footerText,
+                mediaUrl: node.data.mediaUrl,
+                headerType: node.data.headerType
+            });
+        } else if (interactionType === 'LIST' || interactionType === 'interaction_list') {
+            await chatService.sendMessage(payload.conversationId, content, 'INTERACTIVE_LIST', flow.tenantId, {
+                buttonName: node.data.buttonTitle || 'Select Option',
+                sections: node.data.sections,
+                header: node.data.headerText,
+                footer: node.data.footerText,
+                mediaUrl: node.data.mediaUrl,
+                headerType: node.data.headerType
+            });
+        } else if (interactionType === 'INPUT' || interactionType === 'interaction_input') {
+            await chatService.sendMessage(payload.conversationId, content, 'TEXT', flow.tenantId);
+        }
+
+        // Save session state to wait for response
+        await SessionService.updateSession(payload.contactId, flow.id, {
+            currentNodeId: node.id,
+            variables
+        });
+        console.log(`[FlowExecutor] ⏸️ Paused at node ${node.id}, waiting for response.`);
+    }
+
+    private async handleFlowControlNode(node: any, flow: any, payload: any, variables: any) {
+        const type = node.data.type;
+        if (type === 'flow_delay') {
+            const seconds = node.data.delaySeconds || 5;
+            await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+            const nextId = this.findNextNode(node.id, flow);
+            if (nextId) {
+                const nextNode = flow.nodes.find((n: any) => n.id === nextId);
+                await this.executeNode(nextNode, flow, payload, variables);
+            }
+        } else if (type === 'flow_end') {
+            await SessionService.updateSession(payload.contactId, flow.id, { status: 'COMPLETED' });
+        }
+    }
+
+    private async handleLegacyNode(node: any, flow: any, payload: any, variables: any) {
+        // ... implementation for old nodes if needed to maintain backwards compatibility ...
+    }
+
     private findNextNode(sourceId: string, flow: any, handle?: string): string | null {
         const edge = flow.edges.find((e: any) =>
-            e.source === sourceId && (handle ? e.sourceHandle === handle : true)
+            e.source === sourceId && (handle ? (e.sourceHandle === handle || e.sourceHandle === null) : true)
         );
         return edge ? edge.target : null;
     }

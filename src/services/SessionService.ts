@@ -1,0 +1,99 @@
+import prisma from '../config/database';
+
+export interface FlowSession {
+    id: string;
+    flowId: string;
+    contactId: string;
+    currentNodeId: string;
+    variables: Record<string, any>;
+}
+
+export class SessionService {
+    /**
+     * Get an active session for a contact and flow.
+     */
+    static async getActiveSession(contactId: string, tenantId: string): Promise<any> {
+        return await prisma.flowExecution.findFirst({
+            where: {
+                contactId,
+                status: 'RUNNING',
+                flow: {
+                    tenantId
+                }
+            },
+            include: {
+                flow: {
+                    include: {
+                        nodes: true,
+                        edges: true
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * Create or update a session.
+     */
+    static async updateSession(contactId: string, flowId: string, data: { currentNodeId?: string; variables?: Record<string, any>; status?: string }) {
+        const active = await prisma.flowExecution.findFirst({
+            where: { contactId, flowId, status: 'RUNNING' }
+        });
+
+        if (active) {
+            const currentState = (active.currentState as any) || {};
+            return await prisma.flowExecution.update({
+                where: { id: active.id },
+                data: {
+                    status: data.status || active.status,
+                    currentState: {
+                        ...currentState,
+                        currentNodeId: data.currentNodeId || currentState.currentNodeId,
+                        variables: {
+                            ...(currentState.variables || {}),
+                            ...(data.variables || {})
+                        }
+                    }
+                }
+            });
+        }
+
+        return await prisma.flowExecution.create({
+            data: {
+                flowId,
+                contactId,
+                status: 'RUNNING',
+                currentState: {
+                    currentNodeId: data.currentNodeId,
+                    variables: data.variables || {}
+                }
+            }
+        });
+    }
+
+    /**
+     * Terminate any active sessions for a contact.
+     */
+    static async terminateActiveSessions(contactId: string, tenantId: string) {
+        return await prisma.flowExecution.updateMany({
+            where: {
+                contactId,
+                status: 'RUNNING',
+                flow: {
+                    tenantId
+                }
+            },
+            data: { status: 'CANCELLED' }
+        });
+    }
+
+    /**
+     * Mark a session as completed.
+     */
+    static async completeSession(executionId: string) {
+        return await prisma.flowExecution.update({
+            where: { id: executionId },
+            data: { status: 'COMPLETED' }
+        });
+    }
+}

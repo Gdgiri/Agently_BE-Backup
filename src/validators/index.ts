@@ -66,7 +66,7 @@ export const createFlowSchema = z.object({
             id: z.string(),
             source: z.string(),
             target: z.string(),
-            sourceHandle: z.string().optional(),
+            sourceHandle: z.string().nullable().optional(),
         })),
     }),
 });
