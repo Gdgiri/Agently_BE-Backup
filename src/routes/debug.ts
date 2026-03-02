@@ -15,16 +15,23 @@ router.post('/log', (req, res) => {
 // Endpoint to simulate an inbound message for the current tenant
 router.post('/simulate-inbound', resolveTenant, async (req: any, res) => {
     try {
-        const { from, body } = req.body;
+        const { from, body, channel } = req.body;
         const tenant = req.tenant;
 
-        console.log(`[Debug] Simulating inbound for tenant: ${tenant.name} (${tenant.id})`);
+        console.log(`[Debug] Simulating inbound for tenant: ${tenant.name} (${tenant.id}) on channel ${channel || 'WHATSAPP'}`);
 
-        const wabaId = tenant.wabaId || 'SIMULATED';
-        const phoneNumber = from || '6590000000';
         const messageBody = body || 'Simulated message at ' + new Date().toLocaleTimeString();
+        const metaId = 'sim-' + Date.now();
 
-        await chatService.handleInboundMessage(wabaId, phoneNumber, messageBody, 'sim-' + Date.now());
+        if (channel === 'INSTAGRAM') {
+            const pageId = tenant.instagramPageId || 'IG-SIMULATED';
+            const instagramId = from || 'ig-user-123';
+            await chatService.handleInboundInstagramMessage(pageId, instagramId, messageBody, metaId);
+        } else {
+            const wabaId = tenant.wabaId || 'SIMULATED';
+            const phoneNumber = from || '6590000000';
+            await chatService.handleInboundMessage(wabaId, phoneNumber, messageBody, metaId);
+        }
 
         res.json({ success: true, message: 'Simulation triggered' });
     } catch (error: any) {

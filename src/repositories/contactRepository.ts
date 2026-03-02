@@ -29,6 +29,14 @@ export class ContactRepository {
         });
     }
 
+    async upsertByInstagram(instagramId: string, tenantId: string, name?: string) {
+        return prisma.contact.upsert({
+            where: { instagramId_tenantId: { instagramId, tenantId } },
+            create: { instagramId, tenantId, name },
+            update: { name: name || undefined },
+        });
+    }
+
     async addTag(contactId: string, tagId: string) {
         return prisma.contactTag.upsert({
             where: { contactId_tagId: { contactId, tagId } },

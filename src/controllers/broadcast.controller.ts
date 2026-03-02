@@ -8,7 +8,7 @@ export class BroadcastController {
      * Send a simple broadcast
      */
     async send(req: TenantRequest, res: Response, next: NextFunction) {
-        const { title, message, mediaUrl, recipients } = req.body;
+        const { title, message, mediaUrl, recipients, channel = 'WHATSAPP' } = req.body;
         const tenantId = req.tenant!.id;
 
         const cleanTitle = title?.trim();
@@ -21,8 +21,13 @@ export class BroadcastController {
 
         try {
             const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
-            if (!tenant?.accessToken || !tenant?.phoneNumberId) {
+
+            if (channel === 'WHATSAPP' && (!tenant?.accessToken || !tenant?.phoneNumberId)) {
                 return res.status(400).json({ error: 'WhatsApp credentials not configured for this tenant' });
+            }
+
+            if (channel === 'INSTAGRAM' && (!tenant?.instagramAccessToken || !tenant?.instagramPageId)) {
+                return res.status(400).json({ error: 'Instagram credentials not configured for this tenant' });
             }
 
             let totalSent = 0;
@@ -36,27 +41,33 @@ export class BroadcastController {
                     message: cleanMessage,
                     mediaUrl: cleanMediaUrl,
                     totalRecipients,
-                    tenantId
+                    tenantId,
+                    channel
                 }
             });
 
-            // Simple loop with delay (as requested)
-            // Note: In a real high-volume production app, we'd use a background worker.
-            // But for a "SIMPLE" requirement, this loop is what's asked.
+            // Import services
+            const { instagramService } = await import('../services/instagram.service');
 
-            // We run this in the background (no await for the whole loop) 
-            // but we return the final counts in the response? 
-            // The user said: "After sending broadcast, return: { success: true, totalRecipients, totalSent, totalFailed }"
-            // This implies we SHOULD wait for it.
-
-            for (const phone of recipients) {
-                const result = await whatsappService.sendMessage(
-                    tenant.accessToken,
-                    tenant.phoneNumberId,
-                    phone,
-                    cleanMessage,
-                    cleanMediaUrl
-                );
+            for (const recipientId of recipients) {
+                let result;
+                if (channel === 'INSTAGRAM') {
+                    result = await instagramService.sendMessage(
+                        tenant!.instagramAccessToken!,
+                        tenant!.instagramPageId!,
+                        recipientId,
+                        cleanMessage,
+                        cleanMediaUrl
+                    );
+                } else {
+                    result = await whatsappService.sendMessage(
+                        tenant!.accessToken!,
+                        tenant!.phoneNumberId!,
+                        recipientId,
+                        cleanMessage,
+                        cleanMediaUrl
+                    );
+                }
 
                 if (result.success) {
                     totalSent++;

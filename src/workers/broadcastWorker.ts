@@ -30,19 +30,27 @@ export class BroadcastWorker {
         });
 
         const { tenant } = campaign;
-        if (!tenant.accessToken || !tenant.phoneNumberId) {
-            console.error(`[BroadcastWorker] Tenant ${tenant.id} missing credentials`);
-            await prisma.campaign.update({
-                where: { id: campaignId },
-                data: { status: 'FAILED' }
-            });
-            return;
+        if (campaign.channel === 'INSTAGRAM') {
+            if (!tenant.instagramAccessToken || !tenant.instagramPageId) {
+                console.error(`[BroadcastWorker] Tenant ${tenant.id} missing Instagram credentials`);
+                await prisma.campaign.update({ where: { id: campaignId }, data: { status: 'FAILED' } });
+                return;
+            }
+        } else {
+            if (!tenant.accessToken || !tenant.phoneNumberId) {
+                console.error(`[BroadcastWorker] Tenant ${tenant.id} missing WhatsApp credentials`);
+                await prisma.campaign.update({ where: { id: campaignId }, data: { status: 'FAILED' } });
+                return;
+            }
         }
 
-        const sender = new WhatsappSenderService(tenant.accessToken, tenant.phoneNumberId);
-        const template = await prisma.messageTemplate.findUnique({ where: { id: campaign.templateId } });
+        const { instagramService } = await import('../services/instagram.service');
+        const sender = new WhatsappSenderService(tenant.accessToken || '', tenant.phoneNumberId || '');
+        const template = campaign.channel === 'WHATSAPP'
+            ? await prisma.messageTemplate.findUnique({ where: { id: campaign.templateId } })
+            : null;
 
-        if (!template) {
+        if (campaign.channel === 'WHATSAPP' && !template) {
             console.error(`[BroadcastWorker] Template ${campaign.templateId} not found`);
             return;
         }
@@ -59,20 +67,31 @@ export class BroadcastWorker {
                 const contact = await prisma.contact.findUnique({ where: { id: recipient.contactId } });
                 if (!contact) return;
 
-                const params = campaign.templateParams as string[] || [];
-                const components = params.length > 0 ? [
-                    {
-                        type: 'body',
-                        parameters: params.map(text => ({ type: 'text', text }))
-                    }
-                ] : [];
+                let result: any;
+                if (campaign.channel === 'INSTAGRAM') {
+                    const messageText = (campaign.templateParams as string[])?.[0] || 'Hello from Instagram!';
+                    result = await instagramService.sendMessage(
+                        tenant.instagramAccessToken!,
+                        tenant.instagramPageId!,
+                        contact.instagramId!,
+                        messageText
+                    );
+                } else {
+                    const params = campaign.templateParams as string[] || [];
+                    const components = params.length > 0 ? [
+                        {
+                            type: 'body',
+                            parameters: params.map(text => ({ type: 'text', text }))
+                        }
+                    ] : [];
 
-                const result = await sender.sendTemplate(
-                    contact.phoneNumber,
-                    template.name,
-                    template.language,
-                    components
-                );
+                    result = await sender.sendTemplate(
+                        contact.phoneNumber!,
+                        template!.name,
+                        template!.language,
+                        components
+                    );
+                }
 
                 if (result.success) {
                     await prisma.campaignRecipient.update({
@@ -80,7 +99,7 @@ export class BroadcastWorker {
                         data: {
                             status: 'SENT',
                             sentAt: new Date(),
-                            metaMessageId: result.data?.messages?.[0]?.id
+                            metaMessageId: result.data?.messages?.[0]?.id || result.messages?.[0]?.id
                         }
                     });
                     sent++;
@@ -89,7 +108,7 @@ export class BroadcastWorker {
                         where: { id: recipient.id },
                         data: {
                             status: 'FAILED',
-                            errorMessage: result.error,
+                            errorMessage: result.error || 'Unknown error',
                             retryCount: { increment: 1 }
                         }
                     });

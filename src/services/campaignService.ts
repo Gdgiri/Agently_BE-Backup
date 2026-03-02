@@ -30,7 +30,7 @@ export class CampaignService {
         });
     }
 
-    async create(data: { name: string; templateId: string; tenantId: string; audience: { tagIds?: string[]; contactIds?: string[] }; templateParams?: string[]; scheduledAt?: string }) {
+    async create(data: { name: string; templateId: string; tenantId: string; channel?: string; audience: { tagIds?: string[]; contactIds?: string[] }; templateParams?: string[]; scheduledAt?: string }) {
         // Resolve audience: get contacts from tags or direct IDs
         let contactIds: string[] = data.audience.contactIds || [];
 
@@ -47,6 +47,7 @@ export class CampaignService {
                 name: data.name,
                 templateId: data.templateId,
                 tenantId: data.tenantId,
+                channel: data.channel || 'WHATSAPP',
                 templateParams: data.templateParams || [],
                 scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
                 recipients: {
@@ -70,16 +71,27 @@ export class CampaignService {
         if (!campaign) throw new Error('Campaign not found');
 
         const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
-        if (!tenant?.accessToken || !tenant?.wabaId) {
-            throw new Error('Tenant Meta credentials not configured');
+
+        if (campaign.channel === 'INSTAGRAM') {
+            if (!tenant?.instagramAccessToken || !tenant?.instagramPageId) {
+                throw new Error('Tenant Instagram credentials not configured');
+            }
+        } else {
+            if (!tenant?.accessToken || !tenant?.wabaId) {
+                throw new Error('Tenant Meta credentials not configured');
+            }
         }
 
-        const template = await prisma.messageTemplate.findUnique({ where: { id: campaign.templateId } });
-        if (!template) throw new Error('Template not found');
+        const template = campaign.channel === 'WHATSAPP'
+            ? await prisma.messageTemplate.findUnique({ where: { id: campaign.templateId } })
+            : null;
+
+        if (campaign.channel === 'WHATSAPP' && !template) throw new Error('Template not found');
 
         await prisma.campaign.update({ where: { id: campaignId }, data: { status: 'RUNNING' } });
 
-        const metaService = new MetaService(tenant.accessToken, tenant.phoneNumberId || tenant.wabaId || '');
+        const { instagramService } = await import('./instagram.service');
+        const metaService = new MetaService(tenant!.accessToken!, tenant!.phoneNumberId || tenant!.wabaId || '');
         let totalSent = 0;
         let totalFailed = 0;
 
@@ -88,28 +100,43 @@ export class CampaignService {
                 const contact = await prisma.contact.findUnique({ where: { id: recipient.contactId } });
                 if (!contact) continue;
 
-                const params = campaign.templateParams as string[];
-                const components = params && params.length > 0 ? [
-                    {
-                        type: 'body',
-                        parameters: params.map(text => ({
-                            type: 'text',
-                            text
-                        }))
-                    }
-                ] : [];
+                let result: any;
+                if (campaign.channel === 'INSTAGRAM') {
+                    const messageText = (campaign.templateParams as string[])?.[0] || 'Hello from Instagram!';
+                    result = await instagramService.sendMessage(
+                        tenant!.instagramAccessToken!,
+                        tenant!.instagramPageId!,
+                        contact.instagramId!,
+                        messageText
+                    );
+                } else {
+                    const params = campaign.templateParams as string[];
+                    const components = params && params.length > 0 ? [
+                        {
+                            type: 'body',
+                            parameters: params.map(text => ({
+                                type: 'text',
+                                text
+                            }))
+                        }
+                    ] : [];
 
-                const result = await metaService.sendTemplate(contact.phoneNumber, template.name, template.language, components);
+                    result = await metaService.sendTemplate(contact.phoneNumber!, template!.name, template!.language, components);
+                }
 
-                await prisma.campaignRecipient.update({
-                    where: { id: recipient.id },
-                    data: {
-                        status: 'SENT',
-                        sentAt: new Date(),
-                        metaMessageId: result.messages?.[0]?.id
-                    },
-                });
-                totalSent++;
+                if (result.success) {
+                    await prisma.campaignRecipient.update({
+                        where: { id: recipient.id },
+                        data: {
+                            status: 'SENT',
+                            sentAt: new Date(),
+                            metaMessageId: result.data?.messages?.[0]?.id || result.messages?.[0]?.id
+                        },
+                    });
+                    totalSent++;
+                } else {
+                    throw new Error(result.error || 'Failed to send');
+                }
             } catch (error: any) {
                 await prisma.campaignRecipient.update({
                     where: { id: recipient.id },

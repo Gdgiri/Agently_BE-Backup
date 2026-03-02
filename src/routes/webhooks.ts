@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { webhookController } from '../controllers/webhookController';
 import { whatsAppWebhookHandler } from '../webhooks/whatsappWebhook';
+import { instagramWebhookHandler } from '../webhooks/instagramWebhook';
 import { whatsAppFlowWebhookHandler } from '../webhooks/whatsappFlowWebhook';
 import { resolveTenant } from '../middlewares/tenantResolver';
 import { validate } from '../middlewares/validate';
@@ -16,6 +17,12 @@ router.get('/whatsapp', (req, res) => whatsAppWebhookHandler.verify(req, res));
 router.get('/whatsapp/:tenantId', (req, res) => whatsAppWebhookHandler.verify(req, res));
 router.post('/whatsapp', (req, res) => whatsAppWebhookHandler.receive(req, res));
 router.post('/whatsapp/:tenantId', (req, res) => whatsAppWebhookHandler.receive(req, res));
+
+// ── Instagram Webhook ─────────────────────────────────────────────────────────
+router.get('/instagram', (req, res) => instagramWebhookHandler.verify(req, res));
+router.get('/instagram/:tenantId', (req, res) => instagramWebhookHandler.verify(req, res));
+router.post('/instagram', (req, res) => instagramWebhookHandler.receive(req, res));
+router.post('/instagram/:tenantId', (req, res) => instagramWebhookHandler.receive(req, res));
 
 // ── WhatsApp Flows ────────────────────────────────────────────────────────────
 router.post('/flows/:tenantId', (req, res) => whatsAppFlowWebhookHandler.handle(req, res));

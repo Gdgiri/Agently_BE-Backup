@@ -8,37 +8,40 @@ datasource db {
 }
 
 model Tenant {
-  id             String                @id @default(uuid())
-  name           String
-  wabaId         String?               @unique
-  phoneNumberId  String?
-  accessToken    String?               @db.Text
-  verifyToken    String?
-  country        String                @default("US")
-  currency       String                @default("USD")
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
-  catalogueIds   Json?
-  businessId     String?
-  catalogToken   String?               @db.Text
-  aiLogs         AIGenerationLog[]
-  apiKeys        ApiKey[]
-  appointments   Appointment[]
-  auditLogs      AuditLog[]
-  campaigns      Campaign[]
-  catalogs       Catalog[]
-  contacts       Contact[]
-  flows          Flow[]
-  integrations   Integration[]
-  templates      MessageTemplate[]
-  orders         Order[]
-  products       Product[]
-  staff          Staff[]
-  tags           Tag[]
-  users          User[]
-  webhooks       WebhookSubscription[]
-  tenantSettings TenantSetting[]
-  broadcasts     Broadcast[]
+  id                    String                @id @default(uuid())
+  name                  String
+  wabaId                String?               @unique
+  phoneNumberId         String?
+  accessToken           String?               @db.Text
+  verifyToken           String?
+  instagramPageId       String?               @unique
+  instagramAccessToken  String?               @db.Text
+  instagramVerifyToken  String?
+  country               String                @default("US")
+  currency              String                @default("USD")
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  catalogueIds          Json?
+  businessId            String?
+  catalogToken          String?               @db.Text
+  aiLogs                AIGenerationLog[]
+  apiKeys               ApiKey[]
+  appointments          Appointment[]
+  auditLogs             AuditLog[]
+  campaigns             Campaign[]
+  catalogs              Catalog[]
+  contacts              Contact[]
+  flows                 Flow[]
+  integrations          Integration[]
+  templates             MessageTemplate[]
+  orders                Order[]
+  products              Product[]
+  staff                 Staff[]
+  tags                  Tag[]
+  users                 User[]
+  webhooks              WebhookSubscription[]
+  tenantSettings        TenantSetting[]
+  broadcasts            Broadcast[]
 }
 
 model Broadcast {
@@ -46,6 +49,7 @@ model Broadcast {
   title           String
   message         String   @db.Text
   mediaUrl        String?  @db.Text
+  channel         String   @default("WHATSAPP")
   totalRecipients Int      @default(0)
   totalSent       Int      @default(0)
   totalFailed     Int      @default(0)
@@ -60,6 +64,7 @@ model Campaign {
   id             String              @id @default(uuid())
   name           String
   templateId     String
+  channel        String              @default("WHATSAPP")
   status         String              @default("DRAFT")
   scheduledAt    DateTime?
   completedAt    DateTime?
@@ -151,7 +156,8 @@ model AuditLog {
 
 model Contact {
   id                 String              @id @default(uuid())
-  phoneNumber        String
+  phoneNumber        String?
+  instagramId        String?
   name               String?
   tenantId           String
   createdAt          DateTime            @default(now())
@@ -166,6 +172,7 @@ model Contact {
   campaignRecipients CampaignRecipient[]
 
   @@unique([phoneNumber, tenantId])
+  @@unique([instagramId, tenantId])
   @@index([tenantId], map: "Contact_tenantId_fkey")
 }
 
@@ -173,6 +180,7 @@ model Conversation {
   id            String    @id @default(uuid())
   contactId     String
   tenantId      String
+  channel       String    @default("WHATSAPP")
   lastMessageAt DateTime  @default(now())
   status        String    @default("OPEN")
   contact       Contact   @relation(fields: [contactId], references: [id])
@@ -189,9 +197,11 @@ model Message {
   senderId       String?
   content        String       @db.Text
   type           String       @default("TEXT")
+  channel        String       @default("WHATSAPP")
   direction      String
   status         String       @default("SENT")
   metaMessageId  String?      @unique
+  buttonId       String?
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id])
 

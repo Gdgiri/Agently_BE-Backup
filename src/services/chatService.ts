@@ -55,11 +55,22 @@ export class ChatService {
             direction: m.direction?.toLowerCase(),
             status: m.status?.toLowerCase(),
             type: m.type?.toLowerCase(),
+            channel: m.channel || 'WHATSAPP',
             timestamp: m.createdAt
         };
     }
 
     async sendMessage(conversationId: string, content: string, type: string, tenantId: string, options?: any) {
+        // 0. Resolve channel from conversation if not provided
+        let channel = options?.channel;
+        let recipientId = options?.recipientId;
+
+        if (!channel || !recipientId) {
+            const conv = await chatRepository.findConversationById(conversationId, tenantId);
+            channel = channel || conv?.channel || 'WHATSAPP';
+            recipientId = recipientId || conv?.contact?.phoneNumber || conv?.contact?.instagramId;
+        }
+
         // 1. Create message record locally
         const message = await chatRepository.createMessage({
             conversationId,
@@ -68,32 +79,28 @@ export class ChatService {
             content,
             type,
             direction: 'OUTBOUND',
+            channel
         });
 
         const transformed = this.transformMessage(message);
 
-        // 2. Resolve tenant credentials and send via Meta
+        // 2. Route based on channel
         try {
             const prisma = (await import('../config/database')).default;
             const tenant = await prisma.tenant.findUnique({
-                where: { id: tenantId },
-                select: { phoneNumberId: true, accessToken: true, wabaId: true }
+                where: { id: tenantId }
             });
 
-            if (tenant?.phoneNumberId && tenant?.accessToken) {
+            if (channel === 'WHATSAPP' && tenant?.phoneNumberId && tenant?.accessToken) {
                 const { MetaService } = await import('../integrations/MetaService');
                 const meta = new MetaService(tenant.accessToken, tenant.phoneNumberId);
 
-                // Get recipient phone number
-                const conv = await chatRepository.findConversationById(conversationId, tenantId);
-                const to = conv?.contact?.phoneNumber;
-
-                if (to) {
+                if (recipientId) {
                     let result;
                     if (type === 'TEXT') {
-                        result = await meta.sendMessage(to, content);
+                        result = await meta.sendMessage(recipientId, content);
                     } else if (type === 'INTERACTIVE_BUTTON') {
-                        result = await meta.sendInteractiveButtons(to, {
+                        result = await meta.sendInteractiveButtons(recipientId, {
                             body: content,
                             buttons: options.buttons,
                             header: options.header,
@@ -102,7 +109,7 @@ export class ChatService {
                             headerType: options.headerType
                         });
                     } else if (type === 'INTERACTIVE_LIST') {
-                        result = await meta.sendInteractiveList(to, {
+                        result = await meta.sendInteractiveList(recipientId, {
                             body: content,
                             buttonName: options.buttonName,
                             sections: options.sections,
@@ -112,7 +119,7 @@ export class ChatService {
                             headerType: options.headerType
                         });
                     } else if (type === 'INTERACTIVE_CTA') {
-                        result = await meta.sendInteractiveCTA(to, {
+                        result = await meta.sendInteractiveCTA(recipientId, {
                             body: content,
                             buttonLabel: options.buttonLabel,
                             url: options.url,
@@ -122,19 +129,31 @@ export class ChatService {
                             headerType: options.headerType
                         });
                     } else if (type === 'TEMPLATE') {
-                        result = await meta.sendTemplate(to, options.templateName, options.languageCode || 'en_US', options.components || []);
+                        result = await meta.sendTemplate(recipientId, options.templateName, options.languageCode || 'en_US', options.components || []);
                     } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(type)) {
-                        result = await meta.sendMedia(to, type.toLowerCase() as any, options.mediaUrl, content);
+                        result = await meta.sendMedia(recipientId, type.toLowerCase() as any, options.mediaUrl, content);
                     }
 
                     if (result?.messages?.[0]?.id) {
-                        const metaId = result.messages[0].id;
-                        await chatRepository.updateMessageMetaId(message.id, metaId);
+                        await chatRepository.updateMessageMetaId(message.id, result.messages[0].id);
                     }
+                }
+            } else if (channel === 'INSTAGRAM' && tenant?.instagramPageId && tenant?.instagramAccessToken) {
+                const { instagramService } = await import('./instagram.service');
+                const result = await instagramService.sendMessage(
+                    tenant.instagramAccessToken,
+                    tenant.instagramPageId,
+                    recipientId,
+                    content,
+                    options?.mediaUrl
+                );
+
+                if (result.success && result.data?.message_id) {
+                    await chatRepository.updateMessageMetaId(message.id, result.data.message_id);
                 }
             }
         } catch (error: any) {
-            console.error('[ChatService] Failed to send message via Meta:', error.response?.data || error.message);
+            console.error(`[ChatService] Failed to send ${channel} message:`, error.response?.data || error.message);
             await chatRepository.updateMessageStatus(message.id, 'FAILED', true);
         }
 
@@ -188,6 +207,48 @@ export class ChatService {
         };
 
         console.log(`[ChatService] Emitting MESSAGE_RECEIVED to EventBus for tenant ${tenant.id}`);
+        eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
+
+        return message;
+    }
+
+    async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string }) {
+        console.log(`[ChatService] Incoming Instagram message: from=${from}, pageId=${pageId}, body="${messageBody}", type=${options?.type}`);
+
+        // Resolve tenant by instagramPageId
+        const prisma = (await import('../config/database')).default;
+        const tenant = await prisma.tenant.findUnique({ where: { instagramPageId: pageId } });
+        if (!tenant) {
+            console.error(`[ChatService] ❌ No tenant found for Instagram Page ID: ${pageId}`);
+            return;
+        }
+
+        // Upsert contact (using Instagram ID)
+        const contact = await contactRepository.upsertByInstagram(from, tenant.id);
+
+        // Get or create conversation (explicitly for INSTAGRAM channel)
+        const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'INSTAGRAM');
+
+        // Store message
+        const message = await chatRepository.createMessage({
+            conversationId: conversation.id,
+            tenantId: tenant.id,
+            content: messageBody,
+            type: (options?.type as any) || 'TEXT',
+            direction: 'INBOUND',
+            channel: 'INSTAGRAM',
+            metaMessageId,
+            buttonId: options?.buttonId,
+        });
+
+        // Emit event for real-time UI and Flow Processor
+        const eventPayload = {
+            ...this.transformMessage(message),
+            contactId: contact.id,
+            buttonId: options?.buttonId, // Ensure buttonId is at top level for FlowExecutor
+        };
+
+        console.log(`[ChatService] Emitting IG MESSAGE_RECEIVED to EventBus for tenant ${tenant.id}`);
         eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
 
         return message;

@@ -37,6 +37,9 @@ export class TenantService {
         phoneNumberId?: string | null;
         accessToken?: string | null;
         verifyToken?: string | null;
+        instagramPageId?: string | null;
+        instagramAccessToken?: string | null;
+        instagramVerifyToken?: string | null;
         country?: string;
         currency?: string;
         catalogueIds?: any;
@@ -49,6 +52,9 @@ export class TenantService {
         if (data.phoneNumberId !== undefined) updateData.phoneNumberId = data.phoneNumberId || null;
         if (data.accessToken !== undefined) updateData.accessToken = data.accessToken || null;
         if (data.verifyToken !== undefined) updateData.verifyToken = data.verifyToken || null;
+        if (data.instagramPageId !== undefined) updateData.instagramPageId = data.instagramPageId || null;
+        if (data.instagramAccessToken !== undefined) updateData.instagramAccessToken = data.instagramAccessToken || null;
+        if (data.instagramVerifyToken !== undefined) updateData.instagramVerifyToken = data.instagramVerifyToken || null;
         if (data.country !== undefined) updateData.country = data.country;
         if (data.currency !== undefined) updateData.currency = data.currency;
         if (data.catalogueIds !== undefined) updateData.catalogueIds = data.catalogueIds;

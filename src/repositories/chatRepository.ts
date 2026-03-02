@@ -23,14 +23,14 @@ export class ChatRepository {
         });
     }
 
-    async findOrCreateConversation(contactId: string, tenantId: string) {
+    async findOrCreateConversation(contactId: string, tenantId: string, channel: string = 'WHATSAPP') {
         let conversation = await prisma.conversation.findFirst({
-            where: { contactId, tenantId, status: 'OPEN' },
+            where: { contactId, tenantId, channel, status: 'OPEN' },
         });
 
         if (!conversation) {
             conversation = await prisma.conversation.create({
-                data: { contactId, tenantId },
+                data: { contactId, tenantId, channel },
             });
         }
 
@@ -44,9 +44,15 @@ export class ChatRepository {
         content: string;
         type: string;
         direction: string;
+        channel?: string;
         metaMessageId?: string;
     }) {
-        const message = await prisma.message.create({ data });
+        const message = await prisma.message.create({
+            data: {
+                ...data,
+                channel: data.channel || 'WHATSAPP'
+            }
+        });
 
         // Update conversation lastMessageAt
         await prisma.conversation.update({
