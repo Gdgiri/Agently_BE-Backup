@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { createServer } from 'http';
 import { socketService } from './socket';
 import { bootstrapEventListeners } from './events/bootstrap';
+import { Scheduler } from './workers/scheduler';
 
 const PORT = process.env.PORT || 3000;
 const prisma = new PrismaClient();
@@ -24,6 +25,10 @@ async function bootstrap() {
         // Initialize Socket.io
         socketService.init(httpServer);
         console.log('✅ Real-time Socket.io initialized');
+
+        // Initialize Scheduler
+        Scheduler.init();
+        console.log('✅ Scheduler initialized');
 
         httpServer.listen(PORT, () => {
             console.log(`🚀 WhatsApp OS Server running on port ${PORT} (HTTP + WS)`);

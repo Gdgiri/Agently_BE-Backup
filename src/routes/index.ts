@@ -1,4 +1,3 @@
-
 import { Router } from 'express';
 import authRoutes from './auth';
 import contactRoutes from './contacts';
@@ -19,20 +18,24 @@ import tenantRoutes from './tenant';
 import debugRoutes from './debug';
 import webhookOrderRoutes from './webhookOrders';
 import settingsRoutes from './settings';
-
-
+import broadcastRoutes from './broadcast.routes';
 import uploadRoutes from './upload';
+import { authenticate } from '../middlewares/auth';
+import { resolveTenant } from '../middlewares/tenantResolver';
 
 const router = Router();
 
-// 1. Unauthenticated / Public Routes (Must be first)
+// 1. Unauthenticated / Public Routes
 router.use('/auth', authRoutes);
-router.use('/webhooks', webhookRoutes); // Includes /whatsapp
+router.use('/webhooks', webhookRoutes);
 router.use('/debug', debugRoutes);
 router.use('/public', publicRoutes);
 router.use('/upload', uploadRoutes);
 
-// 2. Tenant-scoped routes
+// 2. Tenant-scoped routes (Protected)
+router.use(authenticate);
+router.use(resolveTenant);
+
 router.use('/contacts', contactRoutes);
 router.use('/tags', tagRoutes);
 router.use('/chat', chatRoutes);
@@ -48,5 +51,6 @@ router.use('/dashboard', dashboardRoutes);
 router.use('/tenant', tenantRoutes);
 router.use('/webhook-orders', webhookOrderRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/broadcast', broadcastRoutes);
 
 export default router;

@@ -1,4 +1,3 @@
-
 import { Response, NextFunction } from 'express';
 import { TenantRequest } from '../middlewares/tenantResolver';
 import { campaignService } from '../services/campaignService';
@@ -28,8 +27,13 @@ export class CampaignController {
 
     async execute(req: TenantRequest, res: Response, next: NextFunction) {
         try {
-            const result = await campaignService.execute(req.params.id, req.tenant!.id);
-            res.json({ success: true, data: result });
+            const { broadcastWorker } = await import('../workers/broadcastWorker');
+            // Trigger in background to avoid timeout
+            broadcastWorker.processCampaign(req.params.id).catch(err => {
+                console.error(`[CampaignController] Background broadcast failed for ${req.params.id}:`, err);
+            });
+
+            res.json({ success: true, message: 'Broadcast started in background' });
         } catch (error) { next(error); }
     }
 

@@ -86,7 +86,7 @@ export class WhatsAppWebhookHandler {
 
                             if (value.statuses) {
                                 for (const status of value.statuses) {
-                                    await chatService.handleStatusUpdate(status.id, status.status);
+                                    await chatService.handleStatusUpdate(status.id, status.status, status.errors);
                                 }
                             }
                         }

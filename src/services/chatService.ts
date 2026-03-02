@@ -193,7 +193,11 @@ export class ChatService {
         return message;
     }
 
-    async handleStatusUpdate(metaMessageId: string, status: string) {
+    async handleStatusUpdate(metaMessageId: string, status: string, errors?: any[]) {
+        if (status === 'failed' || (errors && errors.length > 0)) {
+            console.error(`[ChatService] ❌ Message ${metaMessageId} FAILED delivery:`, JSON.stringify(errors || [], null, 2));
+        }
+
         console.log(`[ChatService] Incoming status update: wamid=${metaMessageId}, status=${status}`);
 
         const statusMap: Record<string, string> = {

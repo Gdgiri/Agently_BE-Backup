@@ -1,6 +1,6 @@
 {
   "name": "whatappos-backend",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "WhatsApp OS — Multi-Tenant WhatsApp Automation & Workflow Platform Backend",
   "main": "dist/server.js",
   "scripts": {
@@ -18,6 +18,7 @@
     "@google/generative-ai": "^0.24.1",
     "@prisma/client": "^6.0.0",
     "axios": "^1.7.0",
+    "axios-retry": "^4.5.0",
     "bcrypt": "^5.1.0",
     "cors": "^2.8.5",
     "csv-parse": "^6.1.0",
@@ -30,6 +31,7 @@
     "morgan": "^1.10.0",
     "multer": "^2.0.2",
     "mysql2": "^3.9.0",
+    "node-cron": "^4.2.1",
     "socket.io": "^4.8.3",
     "winston": "^3.11.0",
     "zod": "^3.22.0"
@@ -43,6 +45,7 @@
     "@types/morgan": "^1.9.0",
     "@types/multer": "^2.0.0",
     "@types/node": "^20.0.0",
+    "@types/node-cron": "^3.0.11",
     "@types/socket.io": "^3.0.1",
     "nodemon": "^3.0.0",
     "prisma": "^6.0.0",
