@@ -189,7 +189,7 @@ export class FlowExecutor {
                 const sysVars: Record<string, string> = {
                     '{first_name}': nameParts[0],
                     '{full_name}': contact.name || 'Friend',
-                    '{phone_number}': contact.phoneNumber
+                    '{phone_number}': contact.phoneNumber || ''
                 };
                 for (const [key, value] of Object.entries(sysVars)) {
                     interpolated = interpolated.replace(new RegExp(key, 'g'), value);
