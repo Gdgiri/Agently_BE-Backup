@@ -145,7 +145,7 @@ export class ChatService {
                     tenant.instagramPageId,
                     recipientId,
                     content,
-                    options?.mediaUrl
+                    options
                 );
 
                 if (result.success && result.data?.message_id) {

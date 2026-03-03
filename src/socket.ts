@@ -22,6 +22,7 @@ export class SocketService {
                 origin: (origin, callback) => {
                     const origins = [
                         'https://agently-fe.vercel.app',
+                        'https://agently-fe-six.vercel.app',
                         'http://localhost:8000',
                         'http://localhost:5173',
                         'http://localhost:3000',

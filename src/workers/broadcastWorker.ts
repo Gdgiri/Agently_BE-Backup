@@ -14,7 +14,7 @@ export class BroadcastWorker {
                     where: {
                         OR: [
                             { status: 'PENDING' },
-                            { status: 'FAILED', retryCount: { lt: 3 } }
+                            { status: 'FAILED' }
                         ]
                     }
                 }
@@ -99,7 +99,7 @@ export class BroadcastWorker {
                         data: {
                             status: 'SENT',
                             sentAt: new Date(),
-                            metaMessageId: result.data?.messages?.[0]?.id || result.messages?.[0]?.id
+                            metaMessageId: result.data?.message_id || result.data?.messages?.[0]?.id || result.messages?.[0]?.id
                         }
                     });
                     sent++;

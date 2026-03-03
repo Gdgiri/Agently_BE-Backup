@@ -11,19 +11,40 @@ export class InstagramService {
      * @param message - Text content
      * @param mediaUrl - Optional URL for image/video
      */
-    async sendMessage(accessToken: string, instagramPageId: string, recipientId: string, message: string, mediaUrl?: string) {
+    /**
+     * Send a simple text message or media to an Instagram user
+     * @param accessToken - Page Access Token
+     * @param instagramPageId - The ID of the Instagram Professional account
+     * @param recipientId - The ASID or IGSID of the recipient
+     * @param message - Text content
+     * @param options - Additional options (mediaUrl, buttons, etc.)
+     */
+    async sendMessage(accessToken: string, instagramPageId: string, recipientId: string, message: string, options?: any) {
         try {
             const headers = {
                 'Authorization': `Bearer ${accessToken}`,
                 'Content-Type': 'application/json'
             };
 
+            const mediaUrl = options?.mediaUrl;
+            const buttons = options?.buttons;
+            const cleanMediaUrl = mediaUrl?.trim();
+
+            // 1. Handle Quick Replies (Native Buttons)
+            if (buttons && buttons.length > 0 && !options.url) {
+                return this.sendQuickReplies(accessToken, instagramPageId, recipientId, message, buttons);
+            }
+
+            // 2. Handle Generic Template (Cards with image/buttons)
+            if (cleanMediaUrl && buttons && buttons.length > 0) {
+                return this.sendGenericTemplate(accessToken, instagramPageId, recipientId, message, cleanMediaUrl, buttons);
+            }
+
+            // 3. Handle Standard Media or Text
             let payload: any = {
                 recipient: { id: recipientId },
                 message: {}
             };
-
-            const cleanMediaUrl = mediaUrl?.trim();
 
             if (cleanMediaUrl) {
                 const isVideo = cleanMediaUrl.match(/\.(mp4|3gp|mov)$/i);
@@ -36,17 +57,13 @@ export class InstagramService {
                         }
                     }
                 };
-
-                // Note: Instagram doesn't support captions in the same way as WhatsApp for media attachments via this endpoint
-                // If text is provided, we might need to send it as a separate message or use a specific template if supported.
-                // For now, we'll send the media, and if there's text, we'll send it as a follow-up.
             } else {
                 payload.message = { text: message };
             }
 
             const response = await axios.post(`${this.baseUrl}/${instagramPageId}/messages`, payload, { headers });
 
-            // If there was media AND text, send text as a follow-up message
+            // If there was media AND text, send text as a follow-up
             if (cleanMediaUrl && message.trim()) {
                 await axios.post(`${this.baseUrl}/${instagramPageId}/messages`, {
                     recipient: { id: recipientId },
@@ -64,6 +81,62 @@ export class InstagramService {
                 code: errorData.code
             };
         }
+    }
+
+    /**
+     * Send native Instagram Quick Replies
+     */
+    async sendQuickReplies(accessToken: string, instagramPageId: string, recipientId: string, text: string, buttons: any[]) {
+        const payload = {
+            recipient: { id: recipientId },
+            message: {
+                text: text,
+                quick_replies: buttons.slice(0, 13).map(btn => ({
+                    content_type: 'text',
+                    title: btn.title || btn.label,
+                    payload: btn.id
+                }))
+            }
+        };
+
+        const response = await axios.post(`${this.baseUrl}/${instagramPageId}/messages`, payload, {
+            headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+        return { success: true, data: response.data };
+    }
+
+    /**
+     * Send a Generic Template (Card)
+     */
+    async sendGenericTemplate(accessToken: string, instagramPageId: string, recipientId: string, title: string, imageUrl: string, buttons: any[]) {
+        const payload = {
+            recipient: { id: recipientId },
+            message: {
+                attachment: {
+                    type: 'template',
+                    payload: {
+                        template_type: 'generic',
+                        elements: [
+                            {
+                                title: title,
+                                image_url: imageUrl,
+                                buttons: buttons.slice(0, 3).map(btn => {
+                                    if (btn.url) {
+                                        return { type: 'web_url', url: btn.url, title: btn.title || btn.label };
+                                    }
+                                    return { type: 'postback', title: btn.title || btn.label, payload: btn.id };
+                                })
+                            }
+                        ]
+                    }
+                }
+            }
+        };
+
+        const response = await axios.post(`${this.baseUrl}/${instagramPageId}/messages`, payload, {
+            headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+        return { success: true, data: response.data };
     }
 
     delay(ms: number) {
