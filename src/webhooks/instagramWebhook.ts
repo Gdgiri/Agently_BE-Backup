@@ -40,6 +40,16 @@ export class InstagramWebhookHandler {
             const body = req.body;
             console.log(`[InstagramWebhook] Raw body received:`, JSON.stringify(body).substring(0, 100));
 
+            // DEBUG LOGGING
+            try {
+                const fs = await import('fs');
+                const path = await import('path');
+                const logPath = path.join(process.cwd(), 'ig_webhook_debug.log');
+                fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${JSON.stringify(body)}\n`);
+            } catch (e) {
+                console.error('Failed to write debug log:', e);
+            }
+
             if (body.object !== 'instagram') {
                 return res.sendStatus(404);
             }
