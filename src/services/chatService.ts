@@ -140,7 +140,7 @@ export class ChatService {
                 }
             } else if (channel === 'INSTAGRAM' && tenant?.instagramPageId && tenant?.instagramAccessToken) {
                 const { instagramService } = await import('./instagram.service');
-                const result = await instagramService.sendMessage(
+                const result: any = await instagramService.sendMessage(
                     tenant.instagramAccessToken,
                     tenant.instagramPageId,
                     recipientId,
