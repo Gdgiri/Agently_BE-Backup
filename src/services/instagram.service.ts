@@ -139,6 +139,21 @@ export class InstagramService {
         return { success: true, data: response.data };
     }
 
+    async getUserProfile(accessToken: string, instagramUserId: string) {
+        try {
+            const response = await axios.get(`${this.baseUrl}/${instagramUserId}`, {
+                params: {
+                    fields: 'name,username,profile_pic',
+                    access_token: accessToken
+                }
+            });
+            return { success: true, data: response.data };
+        } catch (error: any) {
+            console.error(`[InstagramService] Failed to fetch profile for ${instagramUserId}:`, error.response?.data?.error || error.message);
+            return { success: false, error: error.message };
+        }
+    }
+
     delay(ms: number) {
         return new Promise(resolve => setTimeout(resolve, ms));
     }

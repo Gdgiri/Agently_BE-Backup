@@ -224,7 +224,19 @@ export class ChatService {
         }
 
         // Upsert contact (using Instagram ID)
-        const contact = await contactRepository.upsertByInstagram(from, tenant.id);
+        let contact = await contactRepository.upsertByInstagram(from, tenant.id);
+
+        // Capture Name if missing or if user says "hi/hello"
+        const isGreeting = messageBody.toLowerCase().match(/^(hi|hello|hey|hola|namaste)$/i);
+        if (!contact.name || isGreeting) {
+            console.log(`[ChatService] Fetching IG profile for ${from} (Reason: ${!contact.name ? 'Missing Name' : 'Greeting Detected'})`);
+            const { instagramService } = await import('./instagram.service');
+            const profile = await instagramService.getUserProfile(tenant.instagramAccessToken!, from);
+            if (profile.success && profile.data.name) {
+                contact = await contactRepository.upsertByInstagram(from, tenant.id, profile.data.name);
+                console.log(`[ChatService] Updated IG contact name to: ${profile.data.name}`);
+            }
+        }
 
         // Get or create conversation (explicitly for INSTAGRAM channel)
         const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'INSTAGRAM');
