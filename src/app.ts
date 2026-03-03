@@ -14,6 +14,7 @@ const app: Express = express();
 app.use(helmet());
 const allowedOrigins = [
     'https://agently-fe.vercel.app',
+    'https://agently-fe-six.vercel.app',
     'http://localhost:8000',
     'http://localhost:5173',
     'http://localhost:3000',
