@@ -101,7 +101,14 @@ export class InstagramWebhookHandler {
                                 console.log(`[InstagramWebhook] Processing ${type}: from=${from}, pageId=${pageId}, content="${content}", buttonId=${buttonId}`);
 
                                 const prisma = (await import('../config/database')).default;
-                                const tenant = await prisma.tenant.findUnique({ where: { instagramPageId: pageId } });
+                                const tenant = await prisma.tenant.findFirst({
+                                    where: {
+                                        OR: [
+                                            { instagramBusinessId: pageId },
+                                            { instagramPageId: pageId }
+                                        ]
+                                    }
+                                });
 
                                 if (tenant) {
                                     await (chatService as any).handleInboundInstagramMessage(pageId, from, content, metaMessageId, { buttonId, type });

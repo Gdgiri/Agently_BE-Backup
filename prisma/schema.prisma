@@ -14,7 +14,8 @@ model Tenant {
   phoneNumberId         String?
   accessToken           String?               @db.Text
   verifyToken           String?
-  instagramPageId       String?               @unique
+  instagramPageId       String?               @unique // FB Page ID for sending
+  instagramBusinessId   String?               // IG Business Account ID for receiving
   instagramAccessToken  String?               @db.Text
   instagramVerifyToken  String?
   country               String                @default("US")

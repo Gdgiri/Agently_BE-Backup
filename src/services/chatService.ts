@@ -9,7 +9,6 @@ export class ChatService {
         return Promise.all(conversations.map(async (c) => {
             const unreadCount = await chatRepository.countUnread(c.id, tenantId);
             const transformed = this.transformConversation(c, unreadCount);
-            // console.log(`[ChatService] Transformed Conversation ${c.id} tags:`, transformed.tags);
             return transformed;
         }));
     }
@@ -60,8 +59,33 @@ export class ChatService {
         };
     }
 
+    private convertInteractiveToText(content: string, type: string, options: any): string {
+        let text = content;
+        const optionsList: string[] = [];
+
+        if (type === 'INTERACTIVE_BUTTON' && options.buttons) {
+            options.buttons.forEach((btn: any, index: number) => {
+                optionsList.push(`${index + 1} - ${btn.title || btn.label}`);
+            });
+        } else if (type === 'INTERACTIVE_LIST' && options.sections) {
+            let count = 1;
+            options.sections.forEach((section: any) => {
+                section.rows?.forEach((row: any) => {
+                    optionsList.push(`${count++} - ${row.title}`);
+                });
+            });
+        } else if (type === 'INTERACTIVE_CTA' && options.buttonLabel) {
+            optionsList.push(`- ${options.buttonLabel}: ${options.url}`);
+        }
+
+        if (optionsList.length > 0) {
+            text += `\n\nReply with:\n${optionsList.join('\n')}`;
+        }
+
+        return text;
+    }
+
     async sendMessage(conversationId: string, content: string, type: string, tenantId: string, options?: any) {
-        // 0. Resolve channel from conversation if not provided
         let channel = options?.channel;
         let recipientId = options?.recipientId;
 
@@ -71,20 +95,29 @@ export class ChatService {
             recipientId = recipientId || conv?.contact?.phoneNumber || conv?.contact?.instagramId;
         }
 
-        // 1. Create message record locally
+        const normalizedType = type.toUpperCase();
+        let finalContent = content;
+        let finalType = normalizedType;
+
+        if (channel === 'INSTAGRAM') {
+            if (['INTERACTIVE_BUTTON', 'INTERACTIVE_LIST', 'INTERACTIVE_CTA'].includes(normalizedType)) {
+                finalContent = this.convertInteractiveToText(content, normalizedType, options);
+                finalType = 'TEXT';
+            }
+        }
+
         const message = await chatRepository.createMessage({
             conversationId,
             tenantId,
             senderId: options?.senderId,
-            content,
-            type,
+            content: finalContent,
+            type: finalType,
             direction: 'OUTBOUND',
             channel
         });
 
         const transformed = this.transformMessage(message);
 
-        // 2. Route based on channel
         try {
             const prisma = (await import('../config/database')).default;
             const tenant = await prisma.tenant.findUnique({
@@ -97,20 +130,20 @@ export class ChatService {
 
                 if (recipientId) {
                     let result;
-                    if (type === 'TEXT') {
-                        result = await meta.sendMessage(recipientId, content);
-                    } else if (type === 'INTERACTIVE_BUTTON') {
+                    if (finalType === 'TEXT') {
+                        result = await meta.sendMessage(recipientId, finalContent);
+                    } else if (finalType === 'INTERACTIVE_BUTTON') {
                         result = await meta.sendInteractiveButtons(recipientId, {
-                            body: content,
+                            body: finalContent,
                             buttons: options.buttons,
                             header: options.header,
                             footer: options.footer,
                             mediaUrl: options.mediaUrl,
                             headerType: options.headerType
                         });
-                    } else if (type === 'INTERACTIVE_LIST') {
+                    } else if (finalType === 'INTERACTIVE_LIST') {
                         result = await meta.sendInteractiveList(recipientId, {
-                            body: content,
+                            body: finalContent,
                             buttonName: options.buttonName,
                             sections: options.sections,
                             header: options.header,
@@ -118,9 +151,9 @@ export class ChatService {
                             mediaUrl: options.mediaUrl,
                             headerType: options.headerType
                         });
-                    } else if (type === 'INTERACTIVE_CTA') {
+                    } else if (finalType === 'INTERACTIVE_CTA') {
                         result = await meta.sendInteractiveCTA(recipientId, {
-                            body: content,
+                            body: finalContent,
                             buttonLabel: options.buttonLabel,
                             url: options.url,
                             header: options.header,
@@ -128,24 +161,49 @@ export class ChatService {
                             mediaUrl: options.mediaUrl,
                             headerType: options.headerType
                         });
-                    } else if (type === 'TEMPLATE') {
+                    } else if (finalType === 'TEMPLATE') {
                         result = await meta.sendTemplate(recipientId, options.templateName, options.languageCode || 'en_US', options.components || []);
-                    } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(type)) {
-                        result = await meta.sendMedia(recipientId, type.toLowerCase() as any, options.mediaUrl, content);
+                    } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(finalType)) {
+                        result = await meta.sendMedia(recipientId, finalType.toLowerCase() as any, options.mediaUrl, finalContent);
                     }
 
                     if (result?.messages?.[0]?.id) {
                         await chatRepository.updateMessageMetaId(message.id, result.messages[0].id);
                     }
                 }
-            } else if (channel === 'INSTAGRAM' && tenant?.instagramPageId && tenant?.instagramAccessToken) {
+            } else if (channel === 'INSTAGRAM' && tenant?.instagramAccessToken) {
                 const { instagramService } = await import('./instagram.service');
+
+                // Resolve IDs - Handle potential swapping or missing fields
+                const pageIdFromDb = (tenant as any).instagramPageId;
+                const businessIdFromDb = (tenant as any).instagramBusinessId;
+
+                console.log(`[ChatService] Instagram Send Routing: PageID=${pageIdFromDb}, BusinessID=${businessIdFromDb}`);
+
+                // CRITICAL SMART ROUTING:
+                // Facebook Page IDs are the actual sending endpoints.
+                // Instagram Business IDs (start with 1784) are the webhook sources.
+                // If PageID starts with 1784, it's actually the Business ID.
+                let sendPageId = pageIdFromDb;
+                if (sendPageId?.startsWith('1784')) {
+                    if (businessIdFromDb && !businessIdFromDb.startsWith('1784')) {
+                        console.log(`[ChatService] 🔄 Auto-Correcting: Using ${businessIdFromDb} for sending (it is not a 1784 Business ID).`);
+                        sendPageId = businessIdFromDb;
+                    }
+                } else if (!sendPageId && businessIdFromDb && !businessIdFromDb.startsWith('1784')) {
+                    sendPageId = businessIdFromDb;
+                }
+
+                if (!sendPageId) {
+                    throw new Error("Missing correct Facebook Page ID for sending to Instagram.");
+                }
+
                 const result: any = await instagramService.sendMessage(
-                    tenant.instagramAccessToken,
-                    tenant.instagramPageId,
+                    tenant.instagramAccessToken!,
+                    sendPageId,
                     recipientId,
-                    content,
-                    options
+                    finalContent,
+                    { ...options, type: finalType }
                 );
 
                 if (result.success && result.data?.message_id) {
@@ -157,7 +215,6 @@ export class ChatService {
             await chatRepository.updateMessageStatus(message.id, 'FAILED', true);
         }
 
-        // 3. Emit for real-time UI
         eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenantId, {
             ...transformed,
             conversationId,
@@ -167,27 +224,12 @@ export class ChatService {
     }
 
     async handleInboundMessage(wabaId: string, from: string, messageBody: string, metaMessageId: string, interactiveData: any = {}) {
-        console.log(`[ChatService] Incoming message: from=${from}, wabaId=${wabaId}, body="${messageBody}"`);
-
-        // Resolve tenant by wabaId
         const prisma = (await import('../config/database')).default;
         const tenant = await prisma.tenant.findUnique({ where: { wabaId } });
-        if (!tenant) {
-            console.error(`[ChatService] ❌ No tenant found for WABA ID: ${wabaId}`);
-            return;
-        }
+        if (!tenant) return;
 
-        console.log(`[ChatService] Identified tenant: ${tenant.name} (${tenant.id})`);
-
-        // Upsert contact
         const contact = await contactRepository.upsert(from, tenant.id);
-        console.log(`[ChatService] Contact ready: ${contact.phoneNumber} (${contact.id})`);
-
-        // Get or create conversation
         const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id);
-        console.log(`[ChatService] Conversation active: ${conversation.id}`);
-
-        // Store message
         const message = await chatRepository.createMessage({
             conversationId: conversation.id,
             tenantId: tenant.id,
@@ -197,51 +239,39 @@ export class ChatService {
             metaMessageId,
         });
 
-        console.log(`[ChatService] Message stored: ${message.id}`);
-
-        // Emit event for real-time UI
-        const eventPayload = {
+        eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, {
             ...this.transformMessage(message),
             contactId: contact.id,
             ...interactiveData
-        };
-
-        console.log(`[ChatService] Emitting MESSAGE_RECEIVED to EventBus for tenant ${tenant.id}`);
-        eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
+        });
 
         return message;
     }
 
     async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string }) {
-        console.log(`[ChatService] Incoming Instagram message: from=${from}, pageId=${pageId}, body="${messageBody}", type=${options?.type}`);
-
-        // Resolve tenant by instagramPageId
         const prisma = (await import('../config/database')).default;
-        const tenant = await prisma.tenant.findUnique({ where: { instagramPageId: pageId } });
-        if (!tenant) {
-            console.error(`[ChatService] ❌ No tenant found for Instagram Page ID: ${pageId}`);
-            return;
-        }
+        const tenant = await (prisma.tenant as any).findFirst({
+            where: {
+                OR: [
+                    { instagramBusinessId: pageId },
+                    { instagramPageId: pageId }
+                ]
+            }
+        });
+        if (!tenant) return;
 
-        // Upsert contact (using Instagram ID)
         let contact = await contactRepository.upsertByInstagram(from, tenant.id);
 
-        // Capture Name if missing or if user says "hi/hello"
         const isGreeting = messageBody.toLowerCase().match(/^(hi|hello|hey|hola|namaste)$/i);
         if (!contact.name || isGreeting) {
-            console.log(`[ChatService] Fetching IG profile for ${from} (Reason: ${!contact.name ? 'Missing Name' : 'Greeting Detected'})`);
             const { instagramService } = await import('./instagram.service');
             const profile = await instagramService.getUserProfile(tenant.instagramAccessToken!, from);
             if (profile.success && profile.data.name) {
                 contact = await contactRepository.upsertByInstagram(from, tenant.id, profile.data.name);
-                console.log(`[ChatService] Updated IG contact name to: ${profile.data.name}`);
             }
         }
 
-        // Get or create conversation (explicitly for INSTAGRAM channel)
         const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'INSTAGRAM');
-
-        // Store message
         const message = await chatRepository.createMessage({
             conversationId: conversation.id,
             tenantId: tenant.id,
@@ -253,50 +283,27 @@ export class ChatService {
             buttonId: options?.buttonId,
         });
 
-        // Emit event for real-time UI and Flow Processor
         const eventPayload = {
             ...this.transformMessage(message),
             contactId: contact.id,
-            buttonId: options?.buttonId, // Ensure buttonId is at top level for FlowExecutor
+            buttonId: options?.buttonId,
         };
 
-        console.log(`[ChatService] Emitting IG MESSAGE_RECEIVED to EventBus for tenant ${tenant.id}`);
         eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
-
         return message;
     }
 
     async handleStatusUpdate(metaMessageId: string, status: string, errors?: any[]) {
-        if (status === 'failed' || (errors && errors.length > 0)) {
-            console.error(`[ChatService] ❌ Message ${metaMessageId} FAILED delivery:`, JSON.stringify(errors || [], null, 2));
-        }
-
-        console.log(`[ChatService] Incoming status update: wamid=${metaMessageId}, status=${status}`);
-
         const statusMap: Record<string, string> = {
-            sent: 'SENT',
-            delivered: 'DELIVERED',
-            read: 'READ',
-            failed: 'FAILED',
+            sent: 'SENT', delivered: 'DELIVERED', read: 'READ', failed: 'FAILED',
         };
         const mappedStatus = (statusMap[status] || status).toUpperCase();
 
-        // 1. Update local message history (if it exists)
         try {
-            const updateCount = await chatRepository.updateMessageStatus(metaMessageId, mappedStatus);
-            console.log(`[ChatService] Local message status updated for ${metaMessageId} to ${mappedStatus}. Rows affected: ${JSON.stringify(updateCount)}`);
-        } catch (err) {
-            console.error(`[ChatService] ⚠️ Failed to update local message status for ${metaMessageId}:`, err);
-        }
-
-        // 2. Crucial: Update campaign metrics
-        try {
-            console.log(`[ChatService] Forwarding status ${mappedStatus} to CampaignService for ${metaMessageId}`);
+            await chatRepository.updateMessageStatus(metaMessageId, mappedStatus);
             const { campaignService } = await import('./campaignService');
             await campaignService.handleStatusUpdate(metaMessageId, mappedStatus);
-        } catch (err) {
-            console.error(`[ChatService] ❌ Failed to update campaign metrics for ${metaMessageId}:`, err);
-        }
+        } catch (err) { }
     }
 }
 

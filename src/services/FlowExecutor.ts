@@ -27,23 +27,24 @@ export class FlowExecutor {
         const isInteractive = !!(payload.buttonId || payload.listId);
         let triggered = false;
 
-        // 1. For Plain Text messages: Check for Keyword Triggers FIRST (allow "Start" to reset)
+        // 1. Check for active session FIRST
+        const activeSession = await SessionService.getActiveSession(contactId, tenantId);
+
+        if (activeSession) {
+            console.log(`[FlowExecutor] 🔄 Resuming session for contact ${contactId} at node ${activeSession.currentState.currentNodeId}`);
+            await this.resumeFlow(activeSession, payload);
+            return; // Exit - session handled it
+        }
+
+        // 2. If no active session, check for triggers
+        // For Plain Text messages: Check for Keyword Triggers
         if (!isInteractive) {
             triggered = await this.executeTrigger('INBOUND_MESSAGE', data);
         }
 
-        // 2. Resume session if no trigger matched (or if it's an interactive message)
-        if (!triggered) {
-            const activeSession = await SessionService.getActiveSession(contactId, tenantId);
-
-            if (activeSession) {
-                console.log(`[FlowExecutor] 🔄 Resuming session for contact ${contactId} at node ${activeSession.currentState.currentNodeId}`);
-                await this.resumeFlow(activeSession, payload);
-            } else if (isInteractive) {
-                // If it's an interactive message but no session found, we might want to check triggers as a fallback
-                // or just log it. Usually, interactive responses require a session.
-                await this.executeTrigger('INBOUND_MESSAGE', data);
-            }
+        // 3. Special case: Interactive message but no session
+        if (!triggered && isInteractive) {
+            await this.executeTrigger('INBOUND_MESSAGE', data);
         }
     }
 
@@ -121,14 +122,18 @@ export class FlowExecutor {
 
         // Find next node from the interaction node based on user response
         const handle = await this.getHandleForPayload(currentNode, payload);
+        console.log(`[FlowExecutor] 🧩 Handle resolved: ${handle || 'NONE'}`);
+
         const nextNodeId = this.findNextNode(currentNode.id, flow, handle);
+        console.log(`[FlowExecutor] 🔜 Next Node resolved: ${nextNodeId || 'END OF FLOW'}`);
+
         if (nextNodeId) {
             const nextNode = flow.nodes.find((n: any) => n.id === nextNodeId);
             await this.executeNode(nextNode, flow, payload, variables);
         } else {
             // End of flow
             await SessionService.completeSession(session.id);
-            console.log(`[FlowExecutor] 🏁 Flow completed for contact ${payload.contactId}`);
+            console.log(`[FlowExecutor] 🏁 Flow completed (or no matching path) for contact ${payload.contactId}`);
         }
     }
 
@@ -160,9 +165,32 @@ export class FlowExecutor {
                 const id = buttons[matchIndex].id || matchIndex.toString();
                 return `button-${id}`;
             }
+
+            // 3. Try to match by Number (Instagram / Text Fallback)
+            if (/^\d+$/.test(text)) {
+                const index = parseInt(text) - 1;
+                if (index >= 0 && index < buttons.length) {
+                    const id = buttons[index].id || index.toString();
+                    console.log(`[FlowExecutor] 🔢 Numeric match: ${text} -> Button Index ${index} (ID: ${id})`);
+                    return `button-${id}`;
+                }
+            }
         } else if (interactionType === 'LIST' || interactionType === 'interaction_list') {
-            // Lists in this UI typically have a single "default" output handle 'list-menu' 
-            // unless the user designed specialized branching, but our Nodes.tsx shows id="list-menu"
+            // 1. Try to match by row index if input is a number
+            if (/^\d+$/.test(text)) {
+                const targetIndex = parseInt(text);
+                let currentCount = 1;
+                const sections = node.data.sections || [];
+                for (const section of sections) {
+                    for (const row of (section.rows || [])) {
+                        if (currentCount === targetIndex) {
+                            console.log(`[FlowExecutor] 🔢 Numeric list match: ${text} -> Row "${row.title}"`);
+                            return 'list-menu'; // Lists usually have a single 'list-menu' output
+                        }
+                        currentCount++;
+                    }
+                }
+            }
             return 'list-menu';
         }
 

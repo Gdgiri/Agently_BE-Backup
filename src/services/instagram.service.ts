@@ -26,17 +26,47 @@ export class InstagramService {
                 'Content-Type': 'application/json'
             };
 
-            const mediaUrl = options?.mediaUrl;
-            const buttons = options?.buttons;
-            const cleanMediaUrl = mediaUrl?.trim();
+            const endpoint = `${this.baseUrl}/${instagramPageId}/messages`;
+            console.log(`[InstagramService] SENDING to: ${endpoint}`);
+            console.log(`[InstagramService] PageID: ${instagramPageId}, Recipient: ${recipientId}`);
 
-            // 1. Handle Quick Replies (Native Buttons)
-            if (buttons && buttons.length > 0 && !options.url) {
+            const mediaUrl = options?.mediaUrl;
+            let buttons = options?.buttons;
+            const cleanMediaUrl = mediaUrl?.trim();
+            const type = options?.type?.toUpperCase();
+
+            // 1. STRICT FALLBACK: Convert interactive types to text if they reach this layer
+            if (['INTERACTIVE_BUTTON', 'INTERACTIVE_LIST', 'INTERACTIVE_CTA'].includes(type)) {
+                console.log(`[InstagramService] Converting unsupported type ${type} to text fallback`);
+                let menu = "";
+                if (type === 'INTERACTIVE_BUTTON' && buttons) {
+                    buttons.forEach((b: any, i: number) => {
+                        menu += `${i + 1} - ${b.title || b.label}\n`;
+                    });
+                } else if (type === 'INTERACTIVE_LIST' && options.sections) {
+                    let count = 1;
+                    options.sections.forEach((section: any) => {
+                        section.rows?.forEach((row: any) => {
+                            menu += `${count++} - ${row.title}\n`;
+                        });
+                    });
+                }
+
+                if (menu) {
+                    message = `${message}\n\nReply with:\n${menu}`;
+                }
+                // Force type to TEXT for the rest of the processing
+                options.type = 'TEXT';
+                buttons = null; // Prevent secondary triggers
+            }
+
+            // 1. Handle Quick Replies (Native Buttons) - ONLY if not explicitly text fallback
+            if (options?.type !== 'TEXT' && buttons && buttons.length > 0 && !options.url) {
                 return this.sendQuickReplies(accessToken, instagramPageId, recipientId, message, buttons);
             }
 
-            // 2. Handle Generic Template (Cards with image/buttons)
-            if (cleanMediaUrl && buttons && buttons.length > 0) {
+            // 2. Handle Generic Template (Cards with image/buttons) - ONLY if not explicitly text fallback
+            if (options?.type !== 'TEXT' && cleanMediaUrl && buttons && buttons.length > 0) {
                 return this.sendGenericTemplate(accessToken, instagramPageId, recipientId, message, cleanMediaUrl, buttons);
             }
 
@@ -61,7 +91,10 @@ export class InstagramService {
                 payload.message = { text: message };
             }
 
-            const response = await axios.post(`${this.baseUrl}/${instagramPageId}/messages`, payload, { headers });
+            console.log(`[InstagramService] 🚀 Final POST to: ${endpoint}`);
+            console.log(`[InstagramService] Recipient: ${recipientId}, Type: ${options?.type || 'STANDARD'}`);
+
+            const response = await axios.post(endpoint, payload, { headers });
 
             // If there was media AND text, send text as a follow-up
             if (cleanMediaUrl && message.trim()) {
