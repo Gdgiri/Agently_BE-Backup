@@ -24,11 +24,12 @@ export class FlowExecutor {
         if (payload.direction?.toLowerCase() === 'outbound') return;
 
         const contactId = payload.contactId;
+        const channel = payload.channel || 'WHATSAPP';
         const isInteractive = !!(payload.buttonId || payload.listId);
         let triggered = false;
 
         // 1. Check for active session FIRST
-        const activeSession = await SessionService.getActiveSession(contactId, tenantId);
+        const activeSession = await SessionService.getActiveSession(contactId, tenantId, channel);
 
         if (activeSession) {
             console.log(`[FlowExecutor] 🔄 Resuming session for contact ${contactId} at node ${activeSession.currentState.currentNodeId}`);
@@ -53,8 +54,14 @@ export class FlowExecutor {
         const messageText = payload.text || payload.content || '';
 
         try {
+            const channel = payload.channel || 'WHATSAPP';
             const flows = await prisma.flow.findMany({
-                where: { tenantId, triggerType, isEnabled: true },
+                where: {
+                    tenantId,
+                    triggerType,
+                    isEnabled: true,
+                    channel: channel
+                },
                 include: { nodes: true, edges: true }
             });
 

@@ -6,7 +6,8 @@ import { flowService } from '../services/flowService';
 export class FlowController {
     async getAll(req: TenantRequest, res: Response, next: NextFunction) {
         try {
-            const flows = await flowService.getAll(req.tenant!.id);
+            const channel = req.query.channel as string;
+            const flows = await flowService.getAll(req.tenant!.id, channel);
             res.json({ success: true, data: flows });
         } catch (error) { next(error); }
     }

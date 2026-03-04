@@ -12,11 +12,12 @@ export class SessionService {
     /**
      * Get an active session for a contact and flow.
      */
-    static async getActiveSession(contactId: string, tenantId: string): Promise<any> {
+    static async getActiveSession(contactId: string, tenantId: string, channel: string): Promise<any> {
         return await prisma.flowExecution.findFirst({
             where: {
                 contactId,
                 status: 'RUNNING',
+                channel,
                 flow: {
                     tenantId
                 }
@@ -63,6 +64,7 @@ export class SessionService {
                 flowId,
                 contactId,
                 status: 'RUNNING',
+                channel: (active as any)?.channel || 'WHATSAPP', // Fallback or inherit
                 currentState: {
                     currentNodeId: data.currentNodeId,
                     variables: data.variables || {}

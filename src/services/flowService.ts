@@ -2,15 +2,15 @@
 import { flowRepository } from '../repositories/flowRepository';
 
 export class FlowService {
-    async getAll(tenantId: string) {
-        return flowRepository.findAll(tenantId);
+    async getAll(tenantId: string, channel?: string) {
+        return flowRepository.findAll(tenantId, channel);
     }
 
     async getById(id: string, tenantId: string) {
         return flowRepository.findById(id, tenantId);
     }
 
-    async create(data: { name: string; triggerType: string; tenantId: string; nodes: any[]; edges: any[] }) {
+    async create(data: { name: string; triggerType: string; tenantId: string; channel?: string; nodes: any[]; edges: any[] }) {
         return flowRepository.create(data);
     }
 

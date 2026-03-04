@@ -2,9 +2,12 @@
 import prisma from '../config/database';
 
 export class FlowRepository {
-    async findAll(tenantId: string) {
+    async findAll(tenantId: string, channel?: string) {
         return prisma.flow.findMany({
-            where: { tenantId },
+            where: {
+                tenantId,
+                ...(channel ? { channel } : {})
+            },
             include: { nodes: true, edges: true, _count: { select: { executions: true } } },
         });
     }
@@ -16,11 +19,12 @@ export class FlowRepository {
         });
     }
 
-    async create(data: { name: string; triggerType: string; tenantId: string; nodes: any[]; edges: any[] }) {
+    async create(data: { name: string; triggerType: string; tenantId: string; channel?: string; nodes: any[]; edges: any[] }) {
         const { nodes, edges, ...flowData } = data;
         return prisma.flow.create({
             data: {
                 ...flowData,
+                channel: flowData.channel || 'WHATSAPP',
                 nodes: { createMany: { data: nodes } },
                 edges: { createMany: { data: edges } },
             },

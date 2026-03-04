@@ -265,6 +265,7 @@ model Flow {
   name        String
   triggerType String
   isEnabled   Boolean         @default(true)
+  channel     String          @default("WHATSAPP")
   tenantId    String
   tenant      Tenant          @relation(fields: [tenantId], references: [id])
   edges       FlowEdge[]
@@ -301,6 +302,7 @@ model FlowExecution {
   flowId       String
   contactId    String?
   status       String   @default("RUNNING")
+  channel      String   @default("WHATSAPP")
   currentState Json?
   logs         Json?
   createdAt    DateTime @default(now())
