@@ -21,7 +21,7 @@ export class SessionService {
                 flow: {
                     tenantId
                 }
-            },
+            } as any,
             include: {
                 flow: {
                     include: {
@@ -59,12 +59,15 @@ export class SessionService {
             });
         }
 
+        // Fetch flow to get its channel
+        const flow = await prisma.flow.findUnique({ where: { id: flowId }, select: { channel: true } });
+
         return await prisma.flowExecution.create({
             data: {
                 flowId,
                 contactId,
                 status: 'RUNNING',
-                channel: (active as any)?.channel || 'WHATSAPP', // Fallback or inherit
+                channel: flow?.channel || 'WHATSAPP',
                 currentState: {
                     currentNodeId: data.currentNodeId,
                     variables: data.variables || {}

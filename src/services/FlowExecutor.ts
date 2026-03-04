@@ -67,19 +67,31 @@ export class FlowExecutor {
 
             let triggered = false;
             for (const flow of flows) {
-                const triggerNode = flow.nodes.find((n: any) => n.data.type === 'trigger');
+                const triggerNode = (flow as any).nodes.find((n: any) => n.data.type === 'trigger');
                 if (!triggerNode) continue;
 
                 if (triggerType === 'INBOUND_MESSAGE') {
                     const config = triggerNode.data as any;
-                    const keyword = (config.keyword || config.targetKeyword || '').trim().toLowerCase();
-                    const triggerMode = config.triggerMode || 'exact'; // 'exact' or 'contains'
+                    const keywordStr = (config.keyword || config.targetKeyword || '').trim().toLowerCase();
+                    if (!keywordStr) continue;
+
+                    const keywords = keywordStr.split(',').map((k: string) => k.trim()).filter((k: string) => k !== '');
+                    const triggerMode = config.triggerMode === 'exact' ? 'exact' : (config.triggerMode === 'contains' ? 'contains' : 'exact'); // Default to exact for 'keyword'
                     const incomingText = messageText.toLowerCase().trim();
 
-                    if (!keyword) continue;
+                    console.log(`[FlowExecutor] 🔍 Checking Flow: "${flow.name}" | Trigger: "${keywordStr}" | Mode: ${triggerMode} | Target: "${incomingText}"`);
 
-                    if (triggerMode === 'exact' && incomingText !== keyword) continue;
-                    if (triggerMode === 'contains' && !incomingText.includes(keyword)) continue;
+                    const isMatched = keywords.some((k: string) => {
+                        if (k === 'all') return true; // Support meta-keyword 'ALL'
+                        if (triggerMode === 'exact') return incomingText === k;
+                        if (triggerMode === 'contains') return incomingText.includes(k);
+                        return false;
+                    });
+
+                    if (!isMatched) {
+                        console.log(`[FlowExecutor] ❌ No match for flow "${flow.name}"`);
+                        continue;
+                    }
                 }
 
                 console.log(`[FlowExecutor] ✅ Triggering flow "${flow.name}"`);
