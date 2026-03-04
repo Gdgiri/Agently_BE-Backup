@@ -207,7 +207,11 @@ export class ChatService {
                 );
 
                 if (result.success && result.data?.message_id) {
+                    console.log(`[ChatService] Instagram Send SUCCESS:`, result.data);
                     await chatRepository.updateMessageMetaId(message.id, result.data.message_id);
+                } else if (!result.success) {
+                    console.error(`[ChatService] Instagram Send FAILED:`, result.error);
+                    throw new Error(result.error || "Instagram API returned failure without error message");
                 }
             }
         } catch (error: any) {
