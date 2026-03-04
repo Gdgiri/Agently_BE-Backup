@@ -29,11 +29,14 @@ export class ContactRepository {
         });
     }
 
-    async upsertByInstagram(instagramId: string, tenantId: string, name?: string) {
+    async upsertByInstagram(instagramId: string, tenantId: string, name?: string, profilePicUrl?: string) {
         return prisma.contact.upsert({
             where: { instagramId_tenantId: { instagramId, tenantId } },
-            create: { instagramId, tenantId, name },
-            update: { name: name || undefined },
+            create: { instagramId, tenantId, name, profilePicUrl },
+            update: {
+                name: name || undefined,
+                profilePicUrl: profilePicUrl || undefined
+            },
         });
     }
 
@@ -45,7 +48,7 @@ export class ContactRepository {
         });
     }
 
-    async update(id: string, tenantId: string, data: { name?: string; email?: string; company?: string; phoneNumber?: string }) {
+    async update(id: string, tenantId: string, data: { name?: string; email?: string; company?: string; phoneNumber?: string; profilePicUrl?: string }) {
         return prisma.contact.update({
             where: { id },
             data,

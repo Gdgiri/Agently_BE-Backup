@@ -165,6 +165,7 @@ model Contact {
   updatedAt          DateTime            @updatedAt
   company            String?
   email              String?
+  profilePicUrl      String?             @db.Text
   appointments       Appointment[]
   tenant             Tenant              @relation(fields: [tenantId], references: [id])
   tags               ContactTag[]

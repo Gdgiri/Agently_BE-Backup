@@ -262,13 +262,17 @@ export class ChatService {
 
         let contact = await contactRepository.upsertByInstagram(from, tenant.id);
 
-        const isGreeting = messageBody.toLowerCase().match(/^(hi|hello|hey|hola|namaste)$/i);
-        if (!contact.name || isGreeting) {
-            const { instagramService } = await import('./instagram.service');
-            const profile = await instagramService.getUserProfile(tenant.instagramAccessToken!, from);
-            if (profile.success && profile.data.name) {
-                contact = await contactRepository.upsertByInstagram(from, tenant.id, profile.data.name);
-            }
+        const { instagramService } = await import('./instagram.service');
+        const profile = await instagramService.getUserProfile(tenant.instagramAccessToken!, from);
+
+        if (profile.success) {
+            const profileData = profile.data;
+            contact = await contactRepository.upsertByInstagram(
+                from,
+                tenant.id,
+                profileData.name || profileData.username || contact.name,
+                profileData.profile_pic
+            );
         }
 
         const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'INSTAGRAM');
