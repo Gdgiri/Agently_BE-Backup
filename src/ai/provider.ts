@@ -12,12 +12,15 @@ export class GeminiProvider implements AIProvider {
     private genAI: GoogleGenerativeAI;
     private modelName: string;
 
-    constructor() {
-        if (!aiConfig.apiKey) {
+    constructor(apiKey?: string, model?: string) {
+        const finalKey = apiKey || aiConfig.apiKey;
+        const finalModel = model || aiConfig.model || 'gemini-1.5-flash';
+
+        if (!finalKey) {
             throw new Error('AI_API_KEY is required for Gemini provider');
         }
-        this.genAI = new GoogleGenerativeAI(aiConfig.apiKey);
-        this.modelName = aiConfig.model || 'gemini-2.0-flash';
+        this.genAI = new GoogleGenerativeAI(finalKey);
+        this.modelName = finalModel;
         console.log(`[AIProvider] Gemini initialized with model: ${this.modelName}`);
     }
 
@@ -109,3 +112,21 @@ function createProvider(): AIProvider {
 }
 
 export const aiProvider: AIProvider = createProvider();
+
+/**
+ * Get a provider configured for a specific tenant
+ */
+export async function getProviderForTenant(tenantId: string): Promise<AIProvider> {
+    const prisma = (await import('../config/database')).default;
+    // Use type casting to bypass lint errors while prisma generation is blocked
+    const tenant = await (prisma.tenant as any).findUnique({
+        where: { id: tenantId },
+        select: { geminiApiKey: true, geminiModel: true }
+    });
+
+    if (tenant?.geminiApiKey) {
+        return new GeminiProvider(tenant.geminiApiKey, tenant.geminiModel || undefined);
+    }
+
+    return aiProvider; // Fallback to global provider
+}

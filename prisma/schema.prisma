@@ -23,6 +23,8 @@ model Tenant {
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
   catalogueIds          Json?
+  geminiApiKey          String?               @db.Text
+  geminiModel           String?               @default("gemini-1.5-flash")
   businessId            String?
   catalogToken          String?               @db.Text
   aiLogs                AIGenerationLog[]

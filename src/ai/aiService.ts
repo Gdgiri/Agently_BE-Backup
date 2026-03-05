@@ -1,5 +1,5 @@
 
-import { aiProvider } from './provider';
+import { getProviderForTenant, aiProvider } from './provider';
 import prisma from '../config/database';
 import { aiConfig } from '../config';
 
@@ -47,6 +47,30 @@ export class AIService {
     return text;
   }
 
+  /**
+   * Fetch context for the AI (e.g. Products/Inventory)
+   */
+  private async getContext(tenantId: string) {
+    try {
+      const products = await prisma.product.findMany({
+        where: { tenantId, status: 'ACTIVE' },
+        take: 10,
+        select: { title: true, price: true, currency: true, description: true }
+      });
+
+      if (products.length === 0) return '';
+
+      const contextString = products.map(p =>
+        `- ${p.title}: ${p.currency} ${p.price}${p.description ? ` (${p.description})` : ''}`
+      ).join('\n');
+
+      return `\n\nCUSTOMER INVENTORY / PRODUCTS:\n${contextString}\n`;
+    } catch (err) {
+      console.error('[AIService] Failed to fetch context:', err);
+      return '';
+    }
+  }
+
   async generateFlow(tenantId: string, prompt: string) {
     this.checkRateLimit(tenantId);
 
@@ -70,7 +94,7 @@ IMPORTANT: Return ONLY the JSON object, no additional text or explanation.
 
 User Request: ${prompt}`;
 
-    const result = await aiProvider.generateCompletion(systemPrompt);
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(systemPrompt);
     const jsonContent = this.extractJSON(result.content);
 
     let parsed;
@@ -107,7 +131,7 @@ IMPORTANT: Return ONLY the JSON object, no additional text or explanation.
 
 User Request: ${prompt}`;
 
-    const result = await aiProvider.generateCompletion(systemPrompt);
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(systemPrompt);
     const jsonContent = this.extractJSON(result.content);
 
     let parsed;
@@ -140,7 +164,7 @@ IMPORTANT: Return ONLY the JSON object, no additional text or explanation.
 
 User Request: ${prompt}`;
 
-    const result = await aiProvider.generateCompletion(systemPrompt);
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(systemPrompt);
     const jsonContent = this.extractJSON(result.content);
 
     let parsed;
@@ -172,7 +196,10 @@ Customer Message: ${prompt}
 
 Generate a suggested reply:`;
 
-    const result = await aiProvider.generateCompletion(systemPrompt);
+    const contextPrompt = await this.getContext(tenantId);
+    const finalPrompt = `${systemPrompt}${contextPrompt}`;
+
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt);
     await this.logUsage(tenantId, prompt, result.content, 'CHAT');
 
     return { reply: result.content, usage: result.usage };
@@ -194,7 +221,7 @@ Your name is "${personaConfig.name}".
 Your conversation tone should be: ${personaConfig.tone}.
 
 Important rules:
-- Stay in character at all times
+- Stay in character at all times, but if the user asks to create a Template or Flow, prioritize being helpful and direct.
 - Be helpful and guide the customer
 - Keep responses concise (under 150 words)
 - If you detect intent keywords, mention them naturally
@@ -203,7 +230,10 @@ Now respond to the following customer message:
 
 Customer: ${userMessage}`;
 
-    const result = await aiProvider.generateCompletion(systemPrompt, { temperature: 0.8 });
+    const dbContext = await this.getContext(tenantId);
+    const finalPrompt = `${systemPrompt}${dbContext}`;
+
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.8 });
     await this.logUsage(tenantId, userMessage, result.content, 'PERSONA_TEST');
 
     return { reply: result.content, usage: result.usage };
@@ -217,12 +247,19 @@ Customer: ${userMessage}`;
 
     const intentPrompt = `Analyze the following customer message and extract intents/entities.
 
+Possible intents:
+- CREATE_TEMPLATE: User wants to create a new WhatsApp message template.
+- CREATE_FLOW: User wants to build an automation flow.
+- GET_HELP: User is asking for support or information.
+- PRODUCT_QUERY: User is asking about products or prices.
+- OTHER: None of the above.
+
 Return a valid JSON object with this structure:
 {
   "intents": ["intent1", "intent2"],
   "entities": [
-    { "label": "Budget", "value": "$800k" },
-    { "label": "Location", "value": "Downtown" }
+    { "label": "TemplateName", "value": "order_confirmation" },
+    { "label": "Category", "value": "UTILITY" }
   ],
   "confidence": 0.95,
   "sentiment": "positive" | "neutral" | "negative"
@@ -232,7 +269,7 @@ IMPORTANT: Return ONLY the JSON object.
 
 Customer Message: ${message}`;
 
-    const result = await aiProvider.generateCompletion(intentPrompt, { temperature: 0.3 });
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(intentPrompt, { temperature: 0.3 });
     const jsonContent = this.extractJSON(result.content);
 
     let parsed;
@@ -243,7 +280,145 @@ Customer Message: ${message}`;
       throw new Error("AI returned invalid JSON format. Please try again.");
     }
 
+
     return { analysis: parsed, usage: result.usage };
+  }
+
+  /**
+   * Save AI settings (persona and auto-reply toggle) for a tenant
+   */
+  async updateAISettings(tenantId: string, settings: {
+    personaName?: string;
+    personaTone?: string;
+    personaPrompt?: string;
+    autoReplyEnabled?: boolean;
+  }) {
+    const prisma = (await import('../config/database')).default;
+
+    const updates = [];
+
+    if (settings.personaName !== undefined) {
+      updates.push(prisma.tenantSetting.upsert({
+        where: { tenantId_key: { tenantId, key: 'ai_persona_name' } },
+        update: { value: settings.personaName },
+        create: { tenantId, key: 'ai_persona_name', value: settings.personaName }
+      }));
+    }
+
+    if (settings.personaTone !== undefined) {
+      updates.push(prisma.tenantSetting.upsert({
+        where: { tenantId_key: { tenantId, key: 'ai_persona_tone' } },
+        update: { value: settings.personaTone },
+        create: { tenantId, key: 'ai_persona_tone', value: settings.personaTone }
+      }));
+    }
+
+    if (settings.personaPrompt !== undefined) {
+      updates.push(prisma.tenantSetting.upsert({
+        where: { tenantId_key: { tenantId, key: 'ai_persona_prompt' } },
+        update: { value: settings.personaPrompt },
+        create: { tenantId, key: 'ai_persona_prompt', value: settings.personaPrompt }
+      }));
+    }
+
+    if (settings.autoReplyEnabled !== undefined) {
+      updates.push(prisma.tenantSetting.upsert({
+        where: { tenantId_key: { tenantId, key: 'ai_auto_reply_enabled' } },
+        update: { value: settings.autoReplyEnabled ? 'true' : 'false' },
+        create: { tenantId, key: 'ai_auto_reply_enabled', value: settings.autoReplyEnabled ? 'true' : 'false' }
+      }));
+    }
+
+    await Promise.all(updates);
+    return { success: true };
+  }
+
+  /**
+   * Get AI settings for a tenant
+   */
+  async getAISettings(tenantId: string) {
+    const prisma = (await import('../config/database')).default;
+    const settings = await prisma.tenantSetting.findMany({
+      where: {
+        tenantId,
+        key: { in: ['ai_persona_name', 'ai_persona_tone', 'ai_persona_prompt', 'ai_auto_reply_enabled'] }
+      }
+    });
+
+    const map = settings.reduce((acc: any, s) => {
+      acc[s.key] = s.value;
+      return acc;
+    }, {});
+
+    return {
+      personaName: map['ai_persona_name'] || 'AI Assistant',
+      personaTone: map['ai_persona_tone'] || 'Helpful and Professional',
+      personaPrompt: map['ai_persona_prompt'] || 'You are a helpful customer support assistant for our business.',
+      autoReplyEnabled: map['ai_auto_reply_enabled'] === 'true'
+    };
+  }
+
+  /**
+   * Handle an inbound message for auto-reply
+   */
+  async handleAutoReply(tenantId: string, conversationId: string, userMessage: string) {
+    const settings = await this.getAISettings(tenantId);
+    if (!settings.autoReplyEnabled) return null;
+
+    const persona = {
+      name: settings.personaName,
+      tone: settings.personaTone,
+      basePrompt: settings.personaPrompt
+    };
+
+    const result = await this.testPersona(tenantId, persona, userMessage);
+
+    // Send the reply back via chatService
+    const { chatService } = await import('../services/chatService');
+    await chatService.sendMessage(conversationId, result.reply, 'TEXT', tenantId, {
+      senderId: 'AI_BOT'
+    });
+
+    return result;
+  }
+
+  /**
+   * Match user intent to a specific flow based on keywords/names
+   */
+  async matchIntentToFlow(tenantId: string, userMessage: string, flows: any[]) {
+    if (flows.length === 0) return null;
+
+    const flowContext = flows.map(f => {
+      const triggerNode = f.nodes.find((n: any) => n.data.type === 'trigger');
+      const keywords = triggerNode?.data?.keyword || triggerNode?.data?.targetKeyword || '';
+      return `- Flow: "${f.name}", Keywords: [${keywords}]`;
+    }).join('\n');
+
+    const matchPrompt = `You are an intent classifier for a WhatsApp CRM. 
+Given a customer message and a list of available automation flows, identify if the message matches the intent of any flow.
+
+Available Flows:
+${flowContext}
+
+Rules:
+- If a flow matches the customer's intent (even if they use different words like "check my items" instead of "order"), return ONLY the Flow Name.
+- If NO flow matches the intent, return "NONE".
+- Be strictly objective. Do not explain.
+
+Customer Message: "${userMessage}"
+
+Matching Flow Name:`;
+
+    const result = await (await getProviderForTenant(tenantId)).generateCompletion(matchPrompt, { temperature: 0.1 });
+    const matchedName = result.content.trim().replace(/['"]/g, '');
+
+    if (matchedName === 'NONE' || matchedName === '') return null;
+
+    const matchedFlow = flows.find(f => f.name.toLowerCase() === matchedName.toLowerCase());
+    if (matchedFlow) {
+      console.log(`[AIService] 🧠 AI Intent Match: "${userMessage}" -> Flow "${matchedFlow.name}"`);
+    }
+    return matchedFlow || null;
   }
 }
 

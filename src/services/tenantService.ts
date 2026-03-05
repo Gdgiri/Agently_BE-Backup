@@ -44,6 +44,8 @@ export class TenantService {
         country?: string;
         currency?: string;
         catalogueIds?: any;
+        geminiApiKey?: string | null;
+        geminiModel?: string | null;
     }) {
         // Build update payload with only provided fields
         const updateData: any = {};
@@ -60,6 +62,8 @@ export class TenantService {
         if (data.country !== undefined) updateData.country = data.country;
         if (data.currency !== undefined) updateData.currency = data.currency;
         if (data.catalogueIds !== undefined) updateData.catalogueIds = data.catalogueIds;
+        if (data.geminiApiKey !== undefined) updateData.geminiApiKey = data.geminiApiKey || null;
+        if (data.geminiModel !== undefined) updateData.geminiModel = data.geminiModel || null;
 
         console.log('[TenantService] Updating tenant', tenantId, 'with:', JSON.stringify(updateData));
 

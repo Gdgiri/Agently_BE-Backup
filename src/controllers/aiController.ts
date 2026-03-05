@@ -42,10 +42,25 @@ export class AIController {
         } catch (error) { next(error); }
     }
 
+
     async analyzeIntent(req: TenantRequest, res: Response, next: NextFunction) {
         try {
             const { message } = req.body;
             const result = await aiService.analyzeIntent(req.tenant!.id, message);
+            res.json({ success: true, data: result });
+        } catch (error) { next(error); }
+    }
+
+    async getSettings(req: TenantRequest, res: Response, next: NextFunction) {
+        try {
+            const result = await aiService.getAISettings(req.tenant!.id);
+            res.json({ success: true, data: result });
+        } catch (error) { next(error); }
+    }
+
+    async updateSettings(req: TenantRequest, res: Response, next: NextFunction) {
+        try {
+            const result = await aiService.updateAISettings(req.tenant!.id, req.body);
             res.json({ success: true, data: result });
         } catch (error) { next(error); }
     }

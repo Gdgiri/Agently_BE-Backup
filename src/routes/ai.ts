@@ -17,4 +17,8 @@ router.post('/chat-assist', validate(aiGenerateSchema), (req, res, next) => aiCo
 router.post('/test-persona', (req, res, next) => aiController.testPersona(req as any, res, next));
 router.post('/analyze-intent', (req, res, next) => aiController.analyzeIntent(req as any, res, next));
 
+// Settings persistence
+router.get('/settings', (req, res, next) => aiController.getSettings(req as any, res, next));
+router.post('/settings', (req, res, next) => aiController.updateSettings(req as any, res, next));
+
 export default router;

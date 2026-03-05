@@ -2,6 +2,7 @@ import prisma from '../config/database';
 import { eventBus, SystemEvents } from '../events/eventBus';
 import { chatService } from './chatService';
 import { SessionService } from './SessionService';
+import { aiService } from '../ai/aiService';
 
 export class FlowExecutor {
     constructor() {
@@ -45,7 +46,14 @@ export class FlowExecutor {
 
         // 3. Special case: Interactive message but no session
         if (!triggered && isInteractive) {
-            await this.executeTrigger('INBOUND_MESSAGE', data);
+            triggered = await this.executeTrigger('INBOUND_MESSAGE', data);
+        }
+
+        // 4. Fallback to AI Auto-Reply if enabled
+        if (!triggered) {
+            const messageText = payload.text || payload.content || '';
+            console.log(`[FlowExecutor] 🤖 Falling back to AI auto-reply for tenant ${tenantId}`);
+            await aiService.handleAutoReply(tenantId, payload.conversationId, messageText);
         }
     }
 
@@ -81,12 +89,27 @@ export class FlowExecutor {
 
                     console.log(`[FlowExecutor] 🔍 Checking Flow: "${flow.name}" | Trigger: "${keywordStr}" | Mode: ${triggerMode} | Target: "${incomingText}"`);
 
-                    const isMatched = keywords.some((k: string) => {
-                        if (k === 'all') return true; // Support meta-keyword 'ALL'
+                    let isMatched = keywords.some((k: string) => {
+                        if (k === 'all') return true;
                         if (triggerMode === 'exact') return incomingText === k;
                         if (triggerMode === 'contains') return incomingText.includes(k);
                         return false;
                     });
+
+                    // 💡 TYPO HANDLING: If no direct match, try fuzzy matching (Levenshtein)
+                    if (!isMatched && triggerMode === 'exact') {
+                        isMatched = keywords.some((k: string) => {
+                            if (k.length < 3) return false; // Don't fuzzy match very short words
+                            const distance = this.calculateLevenshtein(incomingText, k);
+                            // Threshold: Allow 1 typo for words 4-6 chars, 2 typos for 7+ chars
+                            const threshold = k.length <= 6 ? 1 : 2;
+                            if (distance <= threshold) {
+                                console.log(`[FlowExecutor] 🪄 Fuzzy Match: "${incomingText}" matches "${k}" (Distance: ${distance})`);
+                                return true;
+                            }
+                            return false;
+                        });
+                    }
 
                     if (!isMatched) {
                         console.log(`[FlowExecutor] ❌ No match for flow "${flow.name}"`);
@@ -101,6 +124,19 @@ export class FlowExecutor {
                 triggered = true;
                 break; // 💡 Only trigger the first matching flow to prevent conflicts
             }
+
+            // 💡 AI INTENT FALLBACK: If still not triggered by keywords, ask Gemini
+            if (!triggered && triggerType === 'INBOUND_MESSAGE') {
+                console.log(`[FlowExecutor] 🧠 No keyword match. Trying AI intent fallback...`);
+                const matchedFlow = await aiService.matchIntentToFlow(tenantId, messageText.toLowerCase().trim(), flows);
+                if (matchedFlow) {
+                    console.log(`[FlowExecutor] ✅ AI matched intent to flow "${matchedFlow.name}"`);
+                    await SessionService.terminateActiveSessions(payload.contactId, tenantId);
+                    await this.runFlow(matchedFlow, payload);
+                    triggered = true;
+                }
+            }
+
             return triggered;
         } catch (error) {
             console.error('[FlowExecutor] Trigger execution failed:', error);
@@ -434,6 +470,31 @@ export class FlowExecutor {
             e.source === sourceId && (handle ? (e.sourceHandle === handle || e.sourceHandle === null) : true)
         );
         return edge ? edge.target : null;
+    }
+
+    private calculateLevenshtein(s1: string, s2: string): number {
+        const len1 = s1.length;
+        const len2 = s2.length;
+        const matrix: number[][] = [];
+
+        for (let i = 0; i <= len1; i++) {
+            matrix[i] = [i];
+        }
+        for (let j = 0; j <= len2; j++) {
+            matrix[0][j] = j;
+        }
+
+        for (let i = 1; i <= len1; i++) {
+            for (let j = 1; j <= len2; j++) {
+                const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+                matrix[i][j] = Math.min(
+                    matrix[i - 1][j] + 1,      // deletion
+                    matrix[i][j - 1] + 1,      // insertion
+                    matrix[i - 1][j - 1] + cost // substitution
+                );
+            }
+        }
+        return matrix[len1][len2];
     }
 }
 
