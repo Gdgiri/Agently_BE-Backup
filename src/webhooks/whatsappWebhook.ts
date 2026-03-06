@@ -57,6 +57,11 @@ export class WhatsAppWebhookHandler {
                             if (value.messages) {
                                 for (const message of value.messages) {
                                     const from = message.from;
+
+                                    // 💡 PROTECTION: Ignore if WABA ID is sender (echo)
+                                    if (from === entry.id) {
+                                        continue;
+                                    }
                                     let content = '';
 
                                     let interactiveData: any = {};

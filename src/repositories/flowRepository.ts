@@ -43,6 +43,7 @@ export class FlowRepository {
                 name: data.name,
                 triggerType: data.triggerType,
                 isEnabled: data.isEnabled,
+                channel: data.channel,
                 nodes: { createMany: { data: data.nodes } },
                 edges: { createMany: { data: data.edges } },
             },

@@ -232,11 +232,23 @@ Customer: ${userMessage}`;
 
     const dbContext = await this.getContext(tenantId);
     const finalPrompt = `${systemPrompt}${dbContext}`;
+    console.log(`[AIService] 📤 Sending prompt to Gemini (${finalPrompt.length} chars)...`);
 
-    const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.8 });
-    await this.logUsage(tenantId, userMessage, result.content, 'PERSONA_TEST');
-
-    return { reply: result.content, usage: result.usage };
+    try {
+      const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.8 });
+      console.log(`[AIService] 📥 Gemini responded successfully.`);
+      await this.logUsage(tenantId, userMessage, result.content, 'PERSONA_TEST');
+      return { reply: result.content, usage: result.usage };
+    } catch (error: any) {
+      if (error.message.includes('429') || error.message.toLowerCase().includes('quota')) {
+        return {
+          reply: "⚠️ [AI Quota Exceeded] I'm currently receiving too many requests. Please try again in a few minutes or upgrade to a Pro plan for higher limits.",
+          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+          error: true
+        };
+      }
+      throw error;
+    }
   }
 
   /**
@@ -292,44 +304,61 @@ Customer Message: ${message}`;
     personaTone?: string;
     personaPrompt?: string;
     autoReplyEnabled?: boolean;
+    geminiApiKey?: string;
+    geminiModel?: string;
   }) {
     const prisma = (await import('../config/database')).default;
 
-    const updates = [];
+    // Use transaction to update both Tenant and TenantSetting
+    await prisma.$transaction(async (tx) => {
+      // 1. Update Tenant table for core AI credentials
+      if (settings.geminiApiKey !== undefined || settings.geminiModel !== undefined) {
+        await (tx.tenant as any).update({
+          where: { id: tenantId },
+          data: {
+            ...(settings.geminiApiKey !== undefined && { geminiApiKey: settings.geminiApiKey }),
+            ...(settings.geminiModel !== undefined && { geminiModel: settings.geminiModel }),
+          }
+        });
+      }
 
-    if (settings.personaName !== undefined) {
-      updates.push(prisma.tenantSetting.upsert({
-        where: { tenantId_key: { tenantId, key: 'ai_persona_name' } },
-        update: { value: settings.personaName },
-        create: { tenantId, key: 'ai_persona_name', value: settings.personaName }
-      }));
-    }
+      // 2. Update TenantSetting for persona details
+      const updates = [];
+      if (settings.personaName !== undefined) {
+        updates.push(tx.tenantSetting.upsert({
+          where: { tenantId_key: { tenantId, key: 'ai_persona_name' } },
+          update: { value: settings.personaName },
+          create: { tenantId, key: 'ai_persona_name', value: settings.personaName }
+        }));
+      }
 
-    if (settings.personaTone !== undefined) {
-      updates.push(prisma.tenantSetting.upsert({
-        where: { tenantId_key: { tenantId, key: 'ai_persona_tone' } },
-        update: { value: settings.personaTone },
-        create: { tenantId, key: 'ai_persona_tone', value: settings.personaTone }
-      }));
-    }
+      if (settings.personaTone !== undefined) {
+        updates.push(tx.tenantSetting.upsert({
+          where: { tenantId_key: { tenantId, key: 'ai_persona_tone' } },
+          update: { value: settings.personaTone },
+          create: { tenantId, key: 'ai_persona_tone', value: settings.personaTone }
+        }));
+      }
 
-    if (settings.personaPrompt !== undefined) {
-      updates.push(prisma.tenantSetting.upsert({
-        where: { tenantId_key: { tenantId, key: 'ai_persona_prompt' } },
-        update: { value: settings.personaPrompt },
-        create: { tenantId, key: 'ai_persona_prompt', value: settings.personaPrompt }
-      }));
-    }
+      if (settings.personaPrompt !== undefined) {
+        updates.push(tx.tenantSetting.upsert({
+          where: { tenantId_key: { tenantId, key: 'ai_persona_prompt' } },
+          update: { value: settings.personaPrompt },
+          create: { tenantId, key: 'ai_persona_prompt', value: settings.personaPrompt }
+        }));
+      }
 
-    if (settings.autoReplyEnabled !== undefined) {
-      updates.push(prisma.tenantSetting.upsert({
-        where: { tenantId_key: { tenantId, key: 'ai_auto_reply_enabled' } },
-        update: { value: settings.autoReplyEnabled ? 'true' : 'false' },
-        create: { tenantId, key: 'ai_auto_reply_enabled', value: settings.autoReplyEnabled ? 'true' : 'false' }
-      }));
-    }
+      if (settings.autoReplyEnabled !== undefined) {
+        updates.push(tx.tenantSetting.upsert({
+          where: { tenantId_key: { tenantId, key: 'ai_auto_reply_enabled' } },
+          update: { value: settings.autoReplyEnabled ? 'true' : 'false' },
+          create: { tenantId, key: 'ai_auto_reply_enabled', value: settings.autoReplyEnabled ? 'true' : 'false' }
+        }));
+      }
 
-    await Promise.all(updates);
+      await Promise.all(updates);
+    });
+
     return { success: true };
   }
 
@@ -338,12 +367,20 @@ Customer Message: ${message}`;
    */
   async getAISettings(tenantId: string) {
     const prisma = (await import('../config/database')).default;
-    const settings = await prisma.tenantSetting.findMany({
-      where: {
-        tenantId,
-        key: { in: ['ai_persona_name', 'ai_persona_tone', 'ai_persona_prompt', 'ai_auto_reply_enabled'] }
-      }
-    });
+
+    // Fetch tenant-level key/model and settings
+    const [tenant, settings] = await Promise.all([
+      (prisma.tenant as any).findUnique({
+        where: { id: tenantId },
+        select: { geminiApiKey: true, geminiModel: true }
+      }),
+      prisma.tenantSetting.findMany({
+        where: {
+          tenantId,
+          key: { in: ['ai_persona_name', 'ai_persona_tone', 'ai_persona_prompt', 'ai_auto_reply_enabled'] }
+        }
+      })
+    ]);
 
     const map = settings.reduce((acc: any, s) => {
       acc[s.key] = s.value;
@@ -354,7 +391,9 @@ Customer Message: ${message}`;
       personaName: map['ai_persona_name'] || 'AI Assistant',
       personaTone: map['ai_persona_tone'] || 'Helpful and Professional',
       personaPrompt: map['ai_persona_prompt'] || 'You are a helpful customer support assistant for our business.',
-      autoReplyEnabled: map['ai_auto_reply_enabled'] === 'true'
+      autoReplyEnabled: map['ai_auto_reply_enabled'] === 'true',
+      geminiApiKey: tenant?.geminiApiKey || '',
+      geminiModel: tenant?.geminiModel || 'gemini-1.5-flash'
     };
   }
 
@@ -371,15 +410,29 @@ Customer Message: ${message}`;
       basePrompt: settings.personaPrompt
     };
 
-    const result = await this.testPersona(tenantId, persona, userMessage);
+    try {
+      console.log(`[AIService] 🧠 Processing auto-reply for conversation ${conversationId}...`);
+      const result = await this.testPersona(tenantId, persona, userMessage);
+      console.log(`[AIService] ✨ AI generated reply: "${result.reply.substring(0, 50)}..."`);
 
-    // Send the reply back via chatService
-    const { chatService } = await import('../services/chatService');
-    await chatService.sendMessage(conversationId, result.reply, 'TEXT', tenantId, {
-      senderId: 'AI_BOT'
-    });
+      // Send the reply back via chatService
+      const { chatService } = await import('../services/chatService');
+      console.log(`[AIService] 📨 Delivering AI reply to chatService...`);
+      await chatService.sendMessage(conversationId, result.reply, 'TEXT', tenantId, {
+        senderId: 'AI_BOT'
+      });
+      console.log(`[AIService] ✅ AI reply delivered successfully.`);
 
-    return result;
+      return result;
+    } catch (error: any) {
+      console.error('[AIService] Auto-reply failed:', error.message);
+      // Fallback message for auto-reply
+      const { chatService } = await import('../services/chatService');
+      await chatService.sendMessage(conversationId, "I'm sorry, I'm having trouble generating a response right now. Please try again later or contact support.", 'TEXT', tenantId, {
+        senderId: 'AI_BOT'
+      });
+      return null; // Don't crash the server
+    }
   }
 
   /**
@@ -401,24 +454,29 @@ Available Flows:
 ${flowContext}
 
 Rules:
-- If a flow matches the customer's intent (even if they use different words like "check my items" instead of "order"), return ONLY the Flow Name.
-- If NO flow matches the intent, return "NONE".
+- If the customer is simply saying HELLO, GREETING, or asking for help with the AI (e.g. "hello agently", "hi assistant"), return "NONE".
+- ONLY match a flow if the customer's message contains a specific ACTION or TOPIC that matches the flow keywords (e.g., matching "order" for "check my items").
+- If a message is ambiguous or just a greeting, return "NONE".
 - Be strictly objective. Do not explain.
 
 Customer Message: "${userMessage}"
 
 Matching Flow Name:`;
+    try {
+      const result = await (await getProviderForTenant(tenantId)).generateCompletion(matchPrompt, { temperature: 0.1 });
+      const matchedName = result.content.trim().replace(/['"]/g, '');
 
-    const result = await (await getProviderForTenant(tenantId)).generateCompletion(matchPrompt, { temperature: 0.1 });
-    const matchedName = result.content.trim().replace(/['"]/g, '');
+      if (matchedName === 'NONE' || matchedName === '') return null;
 
-    if (matchedName === 'NONE' || matchedName === '') return null;
-
-    const matchedFlow = flows.find(f => f.name.toLowerCase() === matchedName.toLowerCase());
-    if (matchedFlow) {
-      console.log(`[AIService] 🧠 AI Intent Match: "${userMessage}" -> Flow "${matchedFlow.name}"`);
+      const matchedFlow = flows.find(f => f.name.toLowerCase() === matchedName.toLowerCase());
+      if (matchedFlow) {
+        console.log(`[AIService] 🧠 AI Intent Match: "${userMessage}" -> Flow "${matchedFlow.name}"`);
+      }
+      return matchedFlow || null;
+    } catch (error: any) {
+      console.warn('[AIService] Intent mapping failed (likely quota):', error.message);
+      return null; // Fallback to no match
     }
-    return matchedFlow || null;
   }
 }
 

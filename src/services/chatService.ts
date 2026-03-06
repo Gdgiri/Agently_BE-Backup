@@ -47,6 +47,24 @@ export class ChatService {
         };
     }
 
+    private toPseudoBold(text: string): string {
+        // Mathematical Sans-Serif Bold offsets
+        // A-Z: 0x1D5D4, a-z: 0x1D5EE, 0-9: 0x1D7EC
+        const boldChars: Record<string, string> = {};
+
+        // Populate A-Z
+        for (let i = 0; i < 26; i++) {
+            boldChars[String.fromCharCode(65 + i)] = String.fromCodePoint(0x1D5D4 + i);
+            boldChars[String.fromCharCode(97 + i)] = String.fromCodePoint(0x1D5EE + i);
+        }
+        // Populate 0-9
+        for (let i = 0; i < 10; i++) {
+            boldChars[String.fromCharCode(48 + i)] = String.fromCodePoint(0x1D7EC + i);
+        }
+
+        return text.split('').map(char => boldChars[char] || char).join('');
+    }
+
     private transformMessage(m: any) {
         return {
             ...m,
@@ -57,6 +75,36 @@ export class ChatService {
             channel: m.channel || 'WHATSAPP',
             timestamp: m.createdAt
         };
+    }
+
+    private formatMessageForChannel(text: string, channel: string): string {
+        if (!text) return '';
+
+        let formatted = text;
+
+        // 1. Common fix for lists: Use professional bullet points (•) for everyone
+        // Replace * or - at start of line or after newline with •
+        // Handles optional spaces and ensures it works on different environments
+        formatted = formatted.replace(/^[\s]*[\*\-][\s]*/gm, '• ');
+
+        if (channel === 'WHATSAPP') {
+            // WhatsApp uses * for bold, _ for italics
+            // Convert standard markdown **bold** to *bold*
+            formatted = formatted.replace(/\*\*(.*?)\*\*/g, '*$1*');
+            // __italic__ is already standard in some places, but let's ensure it's _italic_
+            formatted = formatted.replace(/__(.*?)__/g, '_$1_');
+            // Convert markdown headers # to bold
+            formatted = formatted.replace(/^#+\s*(.*)$/gm, '*$1*');
+        } else if (channel === 'FACEBOOK' || channel === 'INSTAGRAM') {
+            // Use Pseudo-bold for **bold** text
+            formatted = formatted.replace(/\*\*(.*?)\*\*/g, (_, p1) => this.toPseudoBold(p1));
+            formatted = formatted.replace(/__(.*?)__/g, (_, p1) => this.toPseudoBold(p1));
+
+            // Convert markdown headers # to pseudo-bold
+            formatted = formatted.replace(/^#+\s*(.*)$/gm, (_, p1) => this.toPseudoBold(p1));
+        }
+
+        return formatted;
     }
 
     private convertInteractiveToText(content: string, type: string, options: any): string {
@@ -112,6 +160,7 @@ export class ChatService {
             senderId: options?.senderId,
             content: finalContent,
             type: finalType,
+            mediaUrl: options?.mediaUrl,
             direction: 'OUTBOUND',
             channel
         });
@@ -127,14 +176,15 @@ export class ChatService {
             if (channel === 'WHATSAPP' && tenant?.phoneNumberId && tenant?.accessToken) {
                 const { MetaService } = await import('../integrations/MetaService');
                 const meta = new MetaService(tenant.accessToken, tenant.phoneNumberId);
+                const apiContent = this.formatMessageForChannel(finalContent, 'WHATSAPP');
 
                 if (recipientId) {
                     let result;
                     if (finalType === 'TEXT') {
-                        result = await meta.sendMessage(recipientId, finalContent);
+                        result = await meta.sendMessage(recipientId, apiContent);
                     } else if (finalType === 'INTERACTIVE_BUTTON') {
                         result = await meta.sendInteractiveButtons(recipientId, {
-                            body: finalContent,
+                            body: apiContent,
                             buttons: options.buttons,
                             header: options.header,
                             footer: options.footer,
@@ -143,7 +193,7 @@ export class ChatService {
                         });
                     } else if (finalType === 'INTERACTIVE_LIST') {
                         result = await meta.sendInteractiveList(recipientId, {
-                            body: finalContent,
+                            body: apiContent,
                             buttonName: options.buttonName,
                             sections: options.sections,
                             header: options.header,
@@ -153,7 +203,7 @@ export class ChatService {
                         });
                     } else if (finalType === 'INTERACTIVE_CTA') {
                         result = await meta.sendInteractiveCTA(recipientId, {
-                            body: finalContent,
+                            body: apiContent,
                             buttonLabel: options.buttonLabel,
                             url: options.url,
                             header: options.header,
@@ -164,7 +214,7 @@ export class ChatService {
                     } else if (finalType === 'TEMPLATE') {
                         result = await meta.sendTemplate(recipientId, options.templateName, options.languageCode || 'en_US', options.components || []);
                     } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(finalType)) {
-                        result = await meta.sendMedia(recipientId, finalType.toLowerCase() as any, options.mediaUrl, finalContent);
+                        result = await meta.sendMedia(recipientId, finalType.toLowerCase() as any, options.mediaUrl, apiContent);
                     }
 
                     if (result?.messages?.[0]?.id) {
@@ -198,11 +248,12 @@ export class ChatService {
                     throw new Error("Missing correct Facebook Page ID for sending to Instagram.");
                 }
 
+                const igContent = this.formatMessageForChannel(finalContent, 'INSTAGRAM');
                 const result: any = await instagramService.sendMessage(
                     tenant.instagramAccessToken!,
                     sendPageId,
                     recipientId,
-                    finalContent,
+                    igContent,
                     { ...options, type: finalType }
                 );
 
@@ -212,6 +263,24 @@ export class ChatService {
                 } else if (!result.success) {
                     console.error(`[ChatService] Instagram Send FAILED:`, result.error);
                     throw new Error(result.error || "Instagram API returned failure without error message");
+                }
+            } else if (channel === 'FACEBOOK' && tenant?.facebookAccessToken && tenant?.facebookPageId) {
+                const { facebookService } = await import('./facebook.service');
+                const fbContent = this.formatMessageForChannel(finalContent, 'FACEBOOK');
+                const result: any = await facebookService.sendMessage(
+                    tenant.facebookAccessToken as string,
+                    tenant.facebookPageId!,
+                    recipientId,
+                    fbContent,
+                    { ...options, type: finalType }
+                );
+
+                if (result.success && result.data?.message_id) {
+                    console.log(`[ChatService] Facebook Send SUCCESS:`, result.data);
+                    await chatRepository.updateMessageMetaId(message.id, result.data.message_id);
+                } else if (!result.success) {
+                    console.error(`[ChatService] Facebook Send FAILED:`, result.error);
+                    throw new Error(result.error || "Facebook API returned failure without error message");
                 }
             }
         } catch (error: any) {
@@ -252,7 +321,7 @@ export class ChatService {
         return message;
     }
 
-    async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string }) {
+    async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string; mediaUrl?: string }) {
         const prisma = (await import('../config/database')).default;
         const tenant = await (prisma.tenant as any).findFirst({
             where: {
@@ -285,8 +354,66 @@ export class ChatService {
             tenantId: tenant.id,
             content: messageBody,
             type: (options?.type as any) || 'TEXT',
+            mediaUrl: options?.mediaUrl,
             direction: 'INBOUND',
             channel: 'INSTAGRAM',
+            metaMessageId,
+            buttonId: options?.buttonId,
+        });
+
+        const eventPayload = {
+            ...this.transformMessage(message),
+            contactId: contact.id,
+            buttonId: options?.buttonId,
+        };
+
+        eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
+        return message;
+    }
+
+    async handleInboundFacebookMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string; tenantId?: string; mediaUrl?: string }) {
+        const prisma = (await import('../config/database')).default;
+
+        let tenant;
+        if (options?.tenantId) {
+            tenant = await prisma.tenant.findUnique({ where: { id: options.tenantId } });
+        }
+
+        if (!tenant) {
+            tenant = await (prisma.tenant as any).findFirst({
+                where: { facebookPageId: pageId }
+            });
+        }
+
+        if (!tenant) {
+            console.warn(`[ChatService] No tenant found for Page ID ${pageId} ${options?.tenantId ? `or Tenant ID ${options.tenantId}` : ''}`);
+            return;
+        }
+
+        let contact = await contactRepository.upsertByInstagram(from, tenant.id); // Reuse Instagram contact logic for Meta platform IDs
+
+        const { facebookService } = await import('./facebook.service');
+        const profile = await facebookService.getUserProfile((tenant.facebookAccessToken as string) || '', from as string);
+
+        if (profile.success) {
+            const profileData = profile.data;
+            contact = await contactRepository.upsertByInstagram(
+                from,
+                tenant.id,
+                `${profileData.first_name || ''} ${profileData.last_name || ''}`.trim() || contact.name || undefined,
+                profileData.profile_pic || undefined
+            );
+        }
+
+        const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'FACEBOOK');
+        const message = await chatRepository.createMessage({
+            conversationId: conversation.id,
+            tenantId: tenant.id,
+            content: messageBody,
+            type: (options?.type as any) || 'TEXT',
+            mediaUrl: options?.mediaUrl,
+            direction: 'INBOUND',
+            channel: 'FACEBOOK',
             metaMessageId,
             buttonId: options?.buttonId,
         });

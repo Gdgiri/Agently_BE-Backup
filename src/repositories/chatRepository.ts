@@ -47,6 +47,7 @@ export class ChatRepository {
         channel?: string;
         metaMessageId?: string;
         buttonId?: string;
+        mediaUrl?: string;
     }) {
         const message = await prisma.message.create({
             data: {

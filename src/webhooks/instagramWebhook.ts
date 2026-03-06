@@ -64,6 +64,12 @@ export class InstagramWebhookHandler {
                             for (const messaging of entry.messaging) {
                                 const from = messaging.sender.id;
 
+                                // 💡 IGNORE ECHOS: If sender is the page itself, skip
+                                if (from === pageId || messaging.message?.is_echo) {
+                                    // console.log(`[InstagramWebhook] 🤫 Ignoring echo message from ${from}`);
+                                    continue;
+                                }
+
                                 // Handle Delivery/Read Receipts
                                 if (messaging.delivery || messaging.read) {
                                     const metaMessageId = messaging.delivery?.mids?.[0] || messaging.read?.mids?.[0];
@@ -79,6 +85,7 @@ export class InstagramWebhookHandler {
                                 let content = messaging.message?.text || '';
                                 let buttonId = '';
                                 let type = 'TEXT';
+                                let mediaUrl = '';
 
                                 if (messaging.postback) {
                                     buttonId = messaging.postback.payload;
@@ -90,15 +97,17 @@ export class InstagramWebhookHandler {
                                     type = 'BUTTON_REPLY';
                                 } else if (messaging.message) {
                                     if (messaging.message.attachments) {
+                                        const att = messaging.message.attachments[0];
                                         content = '[Media Attachment]';
-                                        type = 'IMAGE';
+                                        type = att.type.toUpperCase(); // IMAGE, VIDEO, etc
+                                        mediaUrl = att.payload?.url || '';
                                     }
                                 } else {
                                     // Skip other types (e.g., sticker, echo, etc.)
                                     continue;
                                 }
 
-                                console.log(`[InstagramWebhook] Processing ${type}: from=${from}, pageId=${pageId}, content="${content}", buttonId=${buttonId}`);
+                                console.log(`[InstagramWebhook] Incoming message for pageId=${pageId} from=${from} type=${type}`);
 
                                 const prisma = (await import('../config/database')).default;
                                 const tenant = await prisma.tenant.findFirst({

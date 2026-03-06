@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { webhookController } from '../controllers/webhookController';
 import { whatsAppWebhookHandler } from '../webhooks/whatsappWebhook';
 import { instagramWebhookHandler } from '../webhooks/instagramWebhook';
+import { facebookWebhookHandler } from '../webhooks/facebookWebhook';
 import { whatsAppFlowWebhookHandler } from '../webhooks/whatsappFlowWebhook';
 import { resolveTenant } from '../middlewares/tenantResolver';
 import { validate } from '../middlewares/validate';
@@ -11,6 +12,12 @@ import { receiveWebhookOrder } from '../controllers/webhookOrderController';
 import { webhookTokenAuth } from '../middlewares/webhookTokenAuth';
 
 const router = Router();
+
+// Debug Logger: Log every single request that hits the /webhooks router
+router.use((req, res, next) => {
+    console.log(`[WebhookRouter] 📡 Request: ${req.method} ${req.originalUrl}`);
+    next();
+});
 
 // ── WhatsApp Webhook (no tenant middleware — Meta verification) ───────────────
 router.get('/whatsapp', (req, res) => whatsAppWebhookHandler.verify(req, res));
@@ -23,6 +30,12 @@ router.get('/instagram', (req, res) => instagramWebhookHandler.verify(req, res))
 router.get('/instagram/:tenantId', (req, res) => instagramWebhookHandler.verify(req, res));
 router.post('/instagram', (req, res) => instagramWebhookHandler.receive(req, res));
 router.post('/instagram/:tenantId', (req, res) => instagramWebhookHandler.receive(req, res));
+
+// ── Facebook Messenger Webhook ────────────────────────────────────────────────
+router.get('/facebook', (req, res) => facebookWebhookHandler.verify(req, res));
+router.get('/facebook/:tenantId', (req, res) => facebookWebhookHandler.verify(req, res));
+router.post('/facebook', (req, res) => facebookWebhookHandler.receive(req, res));
+router.post('/facebook/:tenantId', (req, res) => facebookWebhookHandler.receive(req, res));
 
 // ── WhatsApp Flows ────────────────────────────────────────────────────────────
 router.post('/flows/:tenantId', (req, res) => whatsAppFlowWebhookHandler.handle(req, res));

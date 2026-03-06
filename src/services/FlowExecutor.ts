@@ -13,7 +13,7 @@ export class FlowExecutor {
     private registerHandlers() {
         console.log('[FlowExecutor] Registering event handlers...');
         eventBus.on(SystemEvents.MESSAGE_RECEIVED, async (data) => {
-            console.log('[FlowExecutor] Received MESSAGE_RECEIVED event');
+            console.log(`[FlowExecutor] 📢 Received MESSAGE_RECEIVED event for tenant ${data.tenantId}`);
             await this.handleInbound(data);
         });
         eventBus.on(SystemEvents.ORDER_CREATED, (data) => this.executeTrigger('ORDER_CREATED', data));
@@ -22,10 +22,12 @@ export class FlowExecutor {
 
     private async handleInbound(data: any) {
         const { tenantId, payload } = data;
+        const contactId = payload.contactId;
+        const channel = (payload.channel || 'WHATSAPP').toUpperCase();
+        console.log(`[FlowExecutor] 🔍 Handling inbound: channel=${channel}, contactId=${contactId}, isOutbound=${payload.direction?.toLowerCase() === 'outbound'}`);
+
         if (payload.direction?.toLowerCase() === 'outbound') return;
 
-        const contactId = payload.contactId;
-        const channel = payload.channel || 'WHATSAPP';
         const isInteractive = !!(payload.buttonId || payload.listId);
         let triggered = false;
 
@@ -34,8 +36,9 @@ export class FlowExecutor {
 
         if (activeSession) {
             console.log(`[FlowExecutor] 🔄 Resuming session for contact ${contactId} at node ${activeSession.currentState.currentNodeId}`);
-            await this.resumeFlow(activeSession, payload);
-            return; // Exit - session handled it
+            const resumed = await this.resumeFlow(activeSession, payload);
+            if (resumed) return; // Exit - session handled it
+            console.log(`[FlowExecutor] ⚠️ Session failed to handle input. Continuing to triggers.`);
         }
 
         // 2. If no active session, check for triggers
@@ -54,15 +57,23 @@ export class FlowExecutor {
             const messageText = payload.text || payload.content || '';
             console.log(`[FlowExecutor] 🤖 Falling back to AI auto-reply for tenant ${tenantId}`);
             await aiService.handleAutoReply(tenantId, payload.conversationId, messageText);
+            console.log(`[FlowExecutor] ✅ AI auto-reply processing finished.`);
         }
     }
 
     private async executeTrigger(triggerType: string, data: any): Promise<boolean> {
         const { tenantId, payload } = data;
         const messageText = payload.text || payload.content || '';
+        const incomingText = messageText.toLowerCase().trim();
+
+        // 💡 WAKE WORD BYPASS: If they say "Agently" or call the bot, skip flows and go to AI
+        if (incomingText.includes('agently') || incomingText.includes('hey bot')) {
+            console.log(`[FlowExecutor] 🗣️ Wake word detected. Skipping flows for AI Auto-Reply.`);
+            return false; // return false so it falls back to handleAutoReply
+        }
 
         try {
-            const channel = payload.channel || 'WHATSAPP';
+            const channel = (payload.channel || 'WHATSAPP').toUpperCase();
             const flows = await prisma.flow.findMany({
                 where: {
                     tenantId,
@@ -72,6 +83,8 @@ export class FlowExecutor {
                 },
                 include: { nodes: true, edges: true }
             });
+
+            console.log(`[FlowExecutor] 📂 Found ${flows.length} enabled flows for channel ${channel} and trigger ${triggerType}`);
 
             let triggered = false;
             for (const flow of flows) {
@@ -155,12 +168,15 @@ export class FlowExecutor {
         }
     }
 
-    private async resumeFlow(session: any, payload: any) {
+    private async resumeFlow(session: any, payload: any): Promise<boolean> {
         const flow = session.flow;
         // The current node in the session is the node we WERE waiting at.
         // For an input node, we now have the reply.
         const currentNode = flow.nodes.find((n: any) => n.id === session.currentState.currentNodeId);
-        if (!currentNode) return;
+        if (!currentNode) {
+            await SessionService.completeSession(session.id);
+            return false;
+        }
 
         const variables = session.currentState.variables || {};
         const nodeType = currentNode.data.type || '';
@@ -185,10 +201,12 @@ export class FlowExecutor {
         if (nextNodeId) {
             const nextNode = flow.nodes.find((n: any) => n.id === nextNodeId);
             await this.executeNode(nextNode, flow, payload, variables);
+            return true;
         } else {
             // End of flow
             await SessionService.completeSession(session.id);
             console.log(`[FlowExecutor] 🏁 Flow completed (or no matching path) for contact ${payload.contactId}`);
+            return false;
         }
     }
 

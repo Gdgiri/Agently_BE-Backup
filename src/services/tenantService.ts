@@ -46,6 +46,9 @@ export class TenantService {
         catalogueIds?: any;
         geminiApiKey?: string | null;
         geminiModel?: string | null;
+        facebookPageId?: string | null;
+        facebookAccessToken?: string | null;
+        facebookVerifyToken?: string | null;
     }) {
         // Build update payload with only provided fields
         const updateData: any = {};
@@ -64,6 +67,9 @@ export class TenantService {
         if (data.catalogueIds !== undefined) updateData.catalogueIds = data.catalogueIds;
         if (data.geminiApiKey !== undefined) updateData.geminiApiKey = data.geminiApiKey || null;
         if (data.geminiModel !== undefined) updateData.geminiModel = data.geminiModel || null;
+        if (data.facebookPageId !== undefined) updateData.facebookPageId = data.facebookPageId || null;
+        if (data.facebookAccessToken !== undefined) updateData.facebookAccessToken = data.facebookAccessToken || null;
+        if (data.facebookVerifyToken !== undefined) updateData.facebookVerifyToken = data.facebookVerifyToken || null;
 
         console.log('[TenantService] Updating tenant', tenantId, 'with:', JSON.stringify(updateData));
 

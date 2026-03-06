@@ -25,6 +25,8 @@ export class GeminiProvider implements AIProvider {
     }
 
     async generateCompletion(prompt: string, options?: any): Promise<{ content: string; usage: any }> {
+        const timeoutMs = options?.timeout || 30000; // 30 second default timeout
+
         try {
             const model = this.genAI.getGenerativeModel({
                 model: this.modelName,
@@ -34,7 +36,16 @@ export class GeminiProvider implements AIProvider {
                 },
             });
 
-            const result = await model.generateContent(prompt);
+            // Use Promise.race to implement timeout
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error(`Gemini API request timed out after ${timeoutMs}ms`)), timeoutMs)
+            );
+
+            const result = await Promise.race([
+                model.generateContent(prompt),
+                timeoutPromise
+            ]) as any;
+
             const response = result.response;
             const text = response.text();
 
@@ -118,7 +129,6 @@ export const aiProvider: AIProvider = createProvider();
  */
 export async function getProviderForTenant(tenantId: string): Promise<AIProvider> {
     const prisma = (await import('../config/database')).default;
-    // Use type casting to bypass lint errors while prisma generation is blocked
     const tenant = await (prisma.tenant as any).findUnique({
         where: { id: tenantId },
         select: { geminiApiKey: true, geminiModel: true }
@@ -128,5 +138,10 @@ export async function getProviderForTenant(tenantId: string): Promise<AIProvider
         return new GeminiProvider(tenant.geminiApiKey, tenant.geminiModel || undefined);
     }
 
-    return aiProvider; // Fallback to global provider
+    // Fallback to global .env if DB is empty
+    if (aiConfig.apiKey && aiConfig.provider === 'gemini') {
+        return new GeminiProvider();
+    }
+
+    return aiProvider; // MockProvider
 }

@@ -10,6 +10,12 @@ import publicRoutes from './routes/public';
 
 const app: Express = express();
 
+// GLOBAL REQUEST LOGGER - Shows EVERYTHING hitting this server
+app.use((req, res, next) => {
+    console.log(`[GLOBAL] 🌍 ${req.method} ${req.originalUrl} - from ${req.ip}`);
+    next();
+});
+
 // Middlewares
 app.use(helmet());
 const allowedOrigins = [

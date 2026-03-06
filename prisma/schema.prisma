@@ -18,6 +18,9 @@ model Tenant {
   instagramBusinessId   String?               // IG Business Account ID for receiving
   instagramAccessToken  String?               @db.Text
   instagramVerifyToken  String?
+  facebookPageId        String?               @unique
+  facebookAccessToken   String?               @db.Text
+  facebookVerifyToken   String?
   country               String                @default("US")
   currency              String                @default("USD")
   createdAt             DateTime              @default(now())
@@ -205,6 +208,7 @@ model Message {
   direction      String
   status         String       @default("SENT")
   metaMessageId  String?      @unique
+  mediaUrl       String?      @db.Text
   buttonId       String?
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id])

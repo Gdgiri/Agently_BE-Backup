@@ -27,6 +27,10 @@ router.post('/simulate-inbound', resolveTenant, async (req: any, res) => {
             const pageId = tenant.instagramPageId || 'IG-SIMULATED';
             const instagramId = from || 'ig-user-123';
             await chatService.handleInboundInstagramMessage(pageId, instagramId, messageBody, metaId);
+        } else if (channel === 'FACEBOOK') {
+            const pageId = tenant.facebookPageId || 'FB-SIMULATED';
+            const facebookId = from || 'fb-user-123';
+            await chatService.handleInboundFacebookMessage(pageId, facebookId, messageBody, metaId);
         } else {
             const wabaId = tenant.wabaId || 'SIMULATED';
             const phoneNumber = from || '6590000000';
