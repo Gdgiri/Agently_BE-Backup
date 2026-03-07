@@ -38,7 +38,7 @@ export class InstagramWebhookHandler {
     async receive(req: Request, res: Response) {
         try {
             const body = req.body;
-            console.log(`[InstagramWebhook] Raw body received:`, JSON.stringify(body).substring(0, 100));
+            // console.log(`[InstagramWebhook] Raw body received:`, JSON.stringify(body).substring(0, 100));
 
             // DEBUG LOGGING
             try {
@@ -107,7 +107,7 @@ export class InstagramWebhookHandler {
                                     continue;
                                 }
 
-                                console.log(`[InstagramWebhook] Incoming message for pageId=${pageId} from=${from} type=${type}`);
+                                // console.log(`[InstagramWebhook] Incoming message for pageId=${pageId} from=${from} type=${type}`);
 
                                 const prisma = (await import('../config/database')).default;
                                 const tenant = await prisma.tenant.findFirst({

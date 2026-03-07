@@ -5,7 +5,7 @@ import { metaConfig } from '../config';
 export class FacebookWebhookHandler {
     // GET /webhooks/facebook — Meta Verification
     async verify(req: Request, res: Response) {
-        console.log(`[FacebookWebhook] 🛡️ Incoming VERIFY request to ${req.originalUrl}`);
+        // console.log(`[FacebookWebhook] 🛡️ Incoming VERIFY request to ${req.originalUrl}`);
         const mode = req.query['hub.mode'];
         const token = req.query['hub.verify_token'];
         const challenge = req.query['hub.challenge'];
@@ -37,10 +37,10 @@ export class FacebookWebhookHandler {
 
     // POST /webhooks/facebook — Inbound Messages & Status Updates
     async receive(req: Request, res: Response) {
-        console.log(`[FacebookWebhook] 📥 Incoming POST request to ${req.originalUrl}`);
+        // console.log(`[FacebookWebhook] 📥 Incoming POST request to ${req.originalUrl}`);
         try {
             const body = req.body;
-            console.log(`[FacebookWebhook] Raw body received:`, JSON.stringify(body).substring(0, 200));
+            // console.log(`[FacebookWebhook] Raw body received:`, JSON.stringify(body).substring(0, 200));
 
             if (body.object !== 'page') {
                 return res.sendStatus(404);
@@ -51,7 +51,7 @@ export class FacebookWebhookHandler {
             setImmediate(async () => {
                 try {
                     if (!body.entry || !Array.isArray(body.entry)) {
-                        console.log(`[FacebookWebhook] ℹ️ Skipping processing: No entry array found in body.`);
+                        // console.log(`[FacebookWebhook] ℹ️ Skipping processing: No entry array found in body.`);
                         return;
                     }
 
@@ -103,7 +103,7 @@ export class FacebookWebhookHandler {
                                     continue;
                                 }
 
-                                console.log(`[FacebookWebhook] Incoming message for pageId=${pageId} from=${from} tenantId=${tenantId || 'unknown'} type=${type}`);
+                                // console.log(`[FacebookWebhook] Incoming message for pageId=${pageId} from=${from} tenantId=${tenantId || 'unknown'} type=${type}`);
                                 await chatService.handleInboundFacebookMessage(pageId, from, content, metaMessageId, { buttonId, type, tenantId, mediaUrl });
                             }
                         }

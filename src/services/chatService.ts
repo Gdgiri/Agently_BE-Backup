@@ -102,9 +102,25 @@ export class ChatService {
 
             // Convert markdown headers # to pseudo-bold
             formatted = formatted.replace(/^#+\s*(.*)$/gm, (_, p1) => this.toPseudoBold(p1));
+        } else if (channel === 'TELEGRAM') {
+            // Telegram supports HTML or MarkdownV2. HTML is more reliable.
+            // 1. Escape HTML special characters FIRST
+            formatted = this.escapeHTML(formatted);
+            // 2. Convert markdown to HTML tags
+            formatted = formatted.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
+            formatted = formatted.replace(/__(.*?)__/g, '<b>$1</b>');
+            formatted = formatted.replace(/\*(.*?)\*/g, '<i>$1</i>');
+            formatted = formatted.replace(/#+\s*(.*)$/gm, '<b>$1</b>');
         }
 
         return formatted;
+    }
+
+    private escapeHTML(text: string): string {
+        return text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
     }
 
     private convertInteractiveToText(content: string, type: string, options: any): string {
@@ -140,7 +156,21 @@ export class ChatService {
         if (!channel || !recipientId) {
             const conv = await chatRepository.findConversationById(conversationId, tenantId);
             channel = channel || conv?.channel || 'WHATSAPP';
-            recipientId = recipientId || conv?.contact?.phoneNumber || conv?.contact?.instagramId;
+
+            if (channel === 'EMAIL') {
+                recipientId = conv?.contact?.email;
+            } else if (channel === 'INSTAGRAM' || channel === 'FACEBOOK') {
+                recipientId = conv?.contact?.instagramId;
+            } else if (channel === 'TELEGRAM') {
+                recipientId = (conv?.contact as any)?.telegramId;
+            } else {
+                recipientId = conv?.contact?.phoneNumber;
+            }
+
+            // Fallback for contacts with missing fields
+            if (!recipientId) {
+                recipientId = conv?.contact?.phoneNumber || conv?.contact?.email || conv?.contact?.instagramId || (conv?.contact as any)?.telegramId;
+            }
         }
 
         const normalizedType = type.toUpperCase();
@@ -281,6 +311,44 @@ export class ChatService {
                 } else if (!result.success) {
                     console.error(`[ChatService] Facebook Send FAILED:`, result.error);
                     throw new Error(result.error || "Facebook API returned failure without error message");
+                }
+            } else if (channel === 'TELEGRAM' && (tenant as any)?.telegramBotToken) {
+                const { telegramService } = await import('./telegram.service');
+                console.log(`[ChatService] Sending TELEGRAM message to ${recipientId} via bot ${(tenant as any).telegramBotUsername || 'unknown'}`);
+                const result: any = await telegramService.sendMessage(
+                    (tenant as any).telegramBotToken,
+                    recipientId,
+                    finalContent,
+                    options
+                );
+
+                if (result.success && result.data?.message_id) {
+                    await chatRepository.updateMessageMetaId(message.id, result.data.message_id.toString());
+                } else if (!result.success) {
+                    throw new Error(result.error);
+                }
+            } else if (channel === 'EMAIL' && recipientId) {
+                const { emailService } = await import('./emailService');
+                console.log(`[ChatService] Sending EMAIL to ${recipientId}`);
+
+                // For emails, we want to maintain the thread
+                const lastInbound = await chatRepository.getLastInboundMessage(conversationId, tenantId);
+                const result: any = await emailService.sendEmail(
+                    tenantId,
+                    recipientId,
+                    options?.subject || (lastInbound?.content?.startsWith('Re:') ? lastInbound.content : `Re: ${lastInbound?.content || 'Inquiry'}`),
+                    finalContent,
+                    {
+                        inReplyTo: lastInbound?.metaMessageId || undefined,
+                        references: (lastInbound as any)?.references || undefined,
+                        useTemplate: options?.useTemplate ?? true
+                    }
+                );
+
+                if (result.success && result.messageId) {
+                    await chatRepository.updateMessageMetaId(message.id, result.messageId);
+                } else if (!result.success) {
+                    throw new Error(result.error);
                 }
             }
         } catch (error: any) {
@@ -425,6 +493,76 @@ export class ChatService {
         };
 
         eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
+        return message;
+    }
+
+    async handleInboundTelegramMessage(tenantId: string, from: string, messageBody: string, metaMessageId: string, options?: { name?: string; buttonId?: string }) {
+        const prisma = (await import('../config/database')).default;
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+        if (!tenant) return;
+
+        const contact = await contactRepository.upsertByTelegram(from, tenant.id, options?.name);
+        const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'TELEGRAM');
+        const message = await chatRepository.createMessage({
+            conversationId: conversation.id,
+            tenantId: tenant.id,
+            content: messageBody,
+            type: 'TEXT',
+            direction: 'INBOUND',
+            channel: 'TELEGRAM',
+            metaMessageId,
+            buttonId: options?.buttonId,
+        });
+
+        eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, {
+            ...this.transformMessage(message),
+            contactId: contact.id,
+            buttonId: options?.buttonId,
+        });
+
+        return message;
+    }
+
+    async handleInboundEmail(tenantId: string, from: string, name: string, subject: string, body: string, metaMessageId: string, options?: { inReplyTo?: string; references?: string; timestamp?: Date }) {
+        const prisma = (await import('../config/database')).default;
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+        if (!tenant) return;
+
+        const contact = await contactRepository.upsertByEmail(from, tenant.id, name);
+        const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'EMAIL');
+
+        const message = await chatRepository.createMessage({
+            conversationId: conversation.id,
+            tenantId: tenant.id,
+            content: body,
+            type: 'TEXT',
+            direction: 'INBOUND',
+            channel: 'EMAIL',
+            metaMessageId,
+        });
+
+        // Store references for threading if available
+        if (options?.references || options?.inReplyTo) {
+            await (prisma.message as any).update({
+                where: { id: message.id },
+                data: {
+                    content: body, // Ensure content is set
+                    // We might need a separate column for references if we want proper threading
+                    // For now, let's just make sure the event payload has them
+                }
+            });
+        }
+
+        eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, {
+            ...this.transformMessage(message),
+            contactId: contact.id,
+            channel: 'EMAIL',
+            subject,
+            inReplyTo: options?.inReplyTo,
+            references: options?.references,
+            timestamp: options?.timestamp
+        });
+
         return message;
     }
 

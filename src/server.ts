@@ -7,6 +7,7 @@ import { createServer } from 'http';
 import { socketService } from './socket';
 import { bootstrapEventListeners } from './events/bootstrap';
 import { Scheduler } from './workers/scheduler';
+import { emailPollingService } from './services/emailPollingService';
 
 const PORT = process.env.PORT || 3000;
 const prisma = new PrismaClient();
@@ -29,6 +30,10 @@ async function bootstrap() {
         // Initialize Scheduler
         Scheduler.init();
         console.log('✅ Scheduler initialized');
+
+        // Start Email Polling
+        emailPollingService.start();
+        console.log('✅ Email Polling service started');
 
         httpServer.listen(PORT, () => {
             console.log(`🚀 WhatsApp OS Server running on port ${PORT} (HTTP + WS)`);

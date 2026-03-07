@@ -49,6 +49,15 @@ export class TenantService {
         facebookPageId?: string | null;
         facebookAccessToken?: string | null;
         facebookVerifyToken?: string | null;
+        telegramBotToken?: string | null;
+        telegramBotUsername?: string | null;
+        emailAddress?: string | null;
+        emailImapHost?: string | null;
+        emailImapPort?: number | null;
+        emailSmtpHost?: string | null;
+        emailSmtpPort?: number | null;
+        emailUser?: string | null;
+        emailPassword?: string | null;
     }) {
         // Build update payload with only provided fields
         const updateData: any = {};
@@ -70,6 +79,15 @@ export class TenantService {
         if (data.facebookPageId !== undefined) updateData.facebookPageId = data.facebookPageId || null;
         if (data.facebookAccessToken !== undefined) updateData.facebookAccessToken = data.facebookAccessToken || null;
         if (data.facebookVerifyToken !== undefined) updateData.facebookVerifyToken = data.facebookVerifyToken || null;
+        if (data.telegramBotToken !== undefined) updateData.telegramBotToken = data.telegramBotToken || null;
+        if (data.telegramBotUsername !== undefined) updateData.telegramBotUsername = data.telegramBotUsername || null;
+        if (data.emailAddress !== undefined) updateData.emailAddress = data.emailAddress;
+        if (data.emailImapHost !== undefined) updateData.emailImapHost = data.emailImapHost;
+        if (data.emailImapPort !== undefined) updateData.emailImapPort = data.emailImapPort;
+        if (data.emailSmtpHost !== undefined) updateData.emailSmtpHost = data.emailSmtpHost;
+        if (data.emailSmtpPort !== undefined) updateData.emailSmtpPort = data.emailSmtpPort;
+        if (data.emailUser !== undefined) updateData.emailUser = data.emailUser;
+        if (data.emailPassword !== undefined) updateData.emailPassword = data.emailPassword;
 
         console.log('[TenantService] Updating tenant', tenantId, 'with:', JSON.stringify(updateData));
 

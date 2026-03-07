@@ -39,7 +39,7 @@ export class WhatsAppWebhookHandler {
     async receive(req: Request, res: Response) {
         try {
             const body = req.body;
-            console.log(`[Webhook] Raw body received:`, JSON.stringify(body).substring(0, 100));
+            // console.log(`[Webhook] Raw body received:`, JSON.stringify(body).substring(0, 100));
 
             if (body.object !== 'whatsapp_business_account') {
                 return res.sendStatus(404);
@@ -84,7 +84,7 @@ export class WhatsAppWebhookHandler {
                                     const metaMessageId = message.id;
                                     const wabaId = entry.id;
 
-                                    console.log(`[Webhook] Processing background message: type=${message.type}, content="${content}"`);
+                                    // console.log(`[Webhook] Processing background message: type=${message.type}, content="${content}"`);
                                     await chatService.handleInboundMessage(wabaId, from, content, metaMessageId, interactiveData);
                                 }
                             }

@@ -42,11 +42,11 @@ export class SocketService {
         });
 
         this.io.on('connection', (socket) => {
-            console.log(`[Socket] 🔌 New connection: ${socket.id} | Total clients: ${this.io?.engine.clientsCount}`);
+            // console.log(`[Socket] 🔌 New connection: ${socket.id} | Total clients: ${this.io?.engine.clientsCount}`);
 
             socket.on('join', (tenantId: string) => {
                 if (tenantId) {
-                    console.log(`[Socket] 👤 Client ${socket.id} joining tenant room: ${tenantId}`);
+                    // console.log(`[Socket] 👤 Client ${socket.id} joining tenant room: ${tenantId}`);
                     socket.join(tenantId);
                     socket.emit('joined', { room: tenantId });
                 } else {
@@ -55,7 +55,7 @@ export class SocketService {
             });
 
             socket.on('disconnect', () => {
-                console.log(`[Socket] 🚪 Disconnected: ${socket.id} | Clients remaining: ${this.io?.engine.clientsCount}`);
+                // console.log(`[Socket] 🚪 Disconnected: ${socket.id} | Clients remaining: ${this.io?.engine.clientsCount}`);
             });
         });
 
@@ -66,19 +66,23 @@ export class SocketService {
     private setupEventListeners() {
         // Bridge EventBus to Socket.io
         eventBus.on(SystemEvents.MESSAGE_RECEIVED, ({ tenantId, payload }) => {
-            console.log(`[Socket] 📢 Bridge: MESSAGE_RECEIVED for tenant ${tenantId}`);
+            // console.log(`[Socket] 📢 Bridge: MESSAGE_RECEIVED for tenant ${tenantId}`);
             this.emitToTenant(tenantId, 'message:received', payload);
         });
 
         eventBus.on(SystemEvents.TEMPLATE_STATUS_CHANGED, ({ tenantId, payload }) => {
-            console.log(`[Socket] 📢 Bridge: TEMPLATE_STATUS_CHANGED for tenant ${tenantId}`);
+            // console.log(`[Socket] 📢 Bridge: TEMPLATE_STATUS_CHANGED for tenant ${tenantId}`);
             this.emitToTenant(tenantId, 'template:status_updated', payload);
         });
 
         eventBus.on(SystemEvents.CAMPAIGN_UPDATED, ({ tenantId, payload }) => {
-            const roomSize = this.io?.sockets.adapter.rooms.get(tenantId)?.size || 0;
-            console.log(`[Socket] 📢 Bridge: CAMPAIGN_UPDATED for tenant ${tenantId}. Active listeners: ${roomSize}`);
+            // const roomSize = this.io?.sockets.adapter.rooms.get(tenantId)?.size || 0;
+            // console.log(`[Socket] 📢 Bridge: CAMPAIGN_UPDATED for tenant ${tenantId}. Active listeners: ${roomSize}`);
             this.emitToTenant(tenantId, 'campaign:updated', payload);
+        });
+
+        eventBus.on(SystemEvents.TYPING_STATUS, ({ tenantId, payload }) => {
+            this.emitToTenant(tenantId, 'typing:status', payload);
         });
 
         // Add more bridges as needed
@@ -86,8 +90,8 @@ export class SocketService {
 
     public emitToTenant(tenantId: string, event: string, data: any) {
         if (this.io) {
-            const roomSize = this.io.sockets.adapter.rooms.get(tenantId)?.size || 0;
-            console.log(`[Socket] 📡 Emitting "${event}" to room ${tenantId} (${roomSize} active listeners)`);
+            // const roomSize = this.io.sockets.adapter.rooms.get(tenantId)?.size || 0;
+            // console.log(`[Socket] 📡 Emitting "${event}" to room ${tenantId} (${roomSize} active listeners)`);
             this.io.to(tenantId).emit(event, data);
         } else {
             console.warn(`[Socket] ❌ Cannot emit "${event}": IO not initialized`);

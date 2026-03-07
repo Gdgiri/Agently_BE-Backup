@@ -4,6 +4,7 @@ import { webhookController } from '../controllers/webhookController';
 import { whatsAppWebhookHandler } from '../webhooks/whatsappWebhook';
 import { instagramWebhookHandler } from '../webhooks/instagramWebhook';
 import { facebookWebhookHandler } from '../webhooks/facebookWebhook';
+import { telegramWebhookHandler } from '../webhooks/telegramWebhook';
 import { whatsAppFlowWebhookHandler } from '../webhooks/whatsappFlowWebhook';
 import { resolveTenant } from '../middlewares/tenantResolver';
 import { validate } from '../middlewares/validate';
@@ -36,6 +37,10 @@ router.get('/facebook', (req, res) => facebookWebhookHandler.verify(req, res));
 router.get('/facebook/:tenantId', (req, res) => facebookWebhookHandler.verify(req, res));
 router.post('/facebook', (req, res) => facebookWebhookHandler.receive(req, res));
 router.post('/facebook/:tenantId', (req, res) => facebookWebhookHandler.receive(req, res));
+
+// ── Telegram Webhook ──────────────────────────────────────────────────────────
+router.get('/telegram/:tenantId', (req, res) => telegramWebhookHandler.verify(req, res));
+router.post('/telegram/:tenantId', (req, res) => telegramWebhookHandler.receive(req, res));
 
 // ── WhatsApp Flows ────────────────────────────────────────────────────────────
 router.post('/flows/:tenantId', (req, res) => whatsAppFlowWebhookHandler.handle(req, res));

@@ -40,6 +40,49 @@ export class ContactRepository {
         });
     }
 
+    async upsertByTelegram(telegramId: string, tenantId: string, name?: string, profilePicUrl?: string) {
+        const existing = await prisma.contact.findFirst({
+            // @ts-expect-error: telegramId exists in DB but prisma client types are out of sync
+            where: { telegramId, tenantId }
+        });
+
+        if (existing) {
+            return prisma.contact.update({
+                where: { id: existing.id },
+                data: {
+                    name: name || undefined,
+                    profilePicUrl: profilePicUrl || undefined
+                }
+            });
+        }
+
+        return prisma.contact.create({
+            // @ts-expect-error: telegramId exists in DB but prisma client types are out of sync
+            data: { telegramId, tenantId, name, profilePicUrl }
+        });
+    }
+
+    async upsertByEmail(email: string, tenantId: string, name?: string) {
+        // Find existing contact by email or create new
+        const existing = await prisma.contact.findFirst({
+            where: { email, tenantId }
+        });
+
+        if (existing) {
+            if (name && !existing.name) {
+                return prisma.contact.update({
+                    where: { id: existing.id },
+                    data: { name }
+                });
+            }
+            return existing;
+        }
+
+        return prisma.contact.create({
+            data: { email, tenantId, name }
+        });
+    }
+
     async addTag(contactId: string, tagId: string) {
         return prisma.contactTag.upsert({
             where: { contactId_tagId: { contactId, tagId } },

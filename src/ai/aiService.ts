@@ -232,11 +232,11 @@ Customer: ${userMessage}`;
 
     const dbContext = await this.getContext(tenantId);
     const finalPrompt = `${systemPrompt}${dbContext}`;
-    console.log(`[AIService] 📤 Sending prompt to Gemini (${finalPrompt.length} chars)...`);
+    // console.log(`[AIService] 📤 Sending prompt to Gemini (${finalPrompt.length} chars)...`);
 
     try {
       const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.8 });
-      console.log(`[AIService] 📥 Gemini responded successfully.`);
+      // console.log(`[AIService] 📥 Gemini responded successfully.`);
       await this.logUsage(tenantId, userMessage, result.content, 'PERSONA_TEST');
       return { reply: result.content, usage: result.usage };
     } catch (error: any) {
@@ -411,17 +411,17 @@ Customer Message: ${message}`;
     };
 
     try {
-      console.log(`[AIService] 🧠 Processing auto-reply for conversation ${conversationId}...`);
+      // console.log(`[AIService] 🧠 Processing auto-reply for conversation ${conversationId}...`);
       const result = await this.testPersona(tenantId, persona, userMessage);
-      console.log(`[AIService] ✨ AI generated reply: "${result.reply.substring(0, 50)}..."`);
+      // console.log(`[AIService] ✨ AI generated reply: "${result.reply.substring(0, 50)}..."`);
 
       // Send the reply back via chatService
       const { chatService } = await import('../services/chatService');
-      console.log(`[AIService] 📨 Delivering AI reply to chatService...`);
+      // console.log(`[AIService] 📨 Delivering AI reply to chatService...`);
       await chatService.sendMessage(conversationId, result.reply, 'TEXT', tenantId, {
         senderId: 'AI_BOT'
       });
-      console.log(`[AIService] ✅ AI reply delivered successfully.`);
+      // console.log(`[AIService] ✅ AI reply delivered successfully.`);
 
       return result;
     } catch (error: any) {

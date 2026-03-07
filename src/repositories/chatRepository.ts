@@ -114,6 +114,13 @@ export class ChatRepository {
             data: { status: 'READ' }
         });
     }
+
+    async getLastInboundMessage(conversationId: string, tenantId: string) {
+        return prisma.message.findFirst({
+            where: { conversationId, tenantId, direction: 'INBOUND' },
+            orderBy: { createdAt: 'desc' }
+        });
+    }
 }
 
 export const chatRepository = new ChatRepository();

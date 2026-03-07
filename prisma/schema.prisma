@@ -21,6 +21,15 @@ model Tenant {
   facebookPageId        String?               @unique
   facebookAccessToken   String?               @db.Text
   facebookVerifyToken   String?
+  telegramBotToken      String?               @db.Text
+  telegramBotUsername   String?
+  emailAddress          String?
+  emailImapHost         String?
+  emailImapPort         Int?
+  emailSmtpHost         String?
+  emailSmtpPort         Int?
+  emailUser             String?
+  emailPassword         String?               @db.Text
   country               String                @default("US")
   currency              String                @default("USD")
   createdAt             DateTime              @default(now())
@@ -164,6 +173,7 @@ model Contact {
   id                 String              @id @default(uuid())
   phoneNumber        String?
   instagramId        String?
+  telegramId         String?
   name               String?
   tenantId           String
   createdAt          DateTime            @default(now())
@@ -180,6 +190,7 @@ model Contact {
 
   @@unique([phoneNumber, tenantId])
   @@unique([instagramId, tenantId])
+  @@unique([telegramId, tenantId])
   @@index([tenantId], map: "Contact_tenantId_fkey")
 }
 

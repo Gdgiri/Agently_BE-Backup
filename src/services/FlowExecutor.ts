@@ -7,13 +7,10 @@ import { aiService } from '../ai/aiService';
 export class FlowExecutor {
     constructor() {
         this.registerHandlers();
-        console.log('[FlowExecutor] initialized and listening for events');
     }
 
     private registerHandlers() {
-        console.log('[FlowExecutor] Registering event handlers...');
         eventBus.on(SystemEvents.MESSAGE_RECEIVED, async (data) => {
-            console.log(`[FlowExecutor] 📢 Received MESSAGE_RECEIVED event for tenant ${data.tenantId}`);
             await this.handleInbound(data);
         });
         eventBus.on(SystemEvents.ORDER_CREATED, (data) => this.executeTrigger('ORDER_CREATED', data));
@@ -24,7 +21,7 @@ export class FlowExecutor {
         const { tenantId, payload } = data;
         const contactId = payload.contactId;
         const channel = (payload.channel || 'WHATSAPP').toUpperCase();
-        console.log(`[FlowExecutor] 🔍 Handling inbound: channel=${channel}, contactId=${contactId}, isOutbound=${payload.direction?.toLowerCase() === 'outbound'}`);
+        console.log(`[FlowExecutor] 🔍 Handling inbound: channel=${channel}, contactId=${contactId}, isOutbound=${payload.direction?.toLowerCase() === 'outbound'}, text="${payload.text || payload.content}"`);
 
         if (payload.direction?.toLowerCase() === 'outbound') return;
 
@@ -53,11 +50,24 @@ export class FlowExecutor {
         }
 
         // 4. Fallback to AI Auto-Reply if enabled
-        if (!triggered) {
+        if (!triggered && !isInteractive) {
             const messageText = payload.text || payload.content || '';
-            console.log(`[FlowExecutor] 🤖 Falling back to AI auto-reply for tenant ${tenantId}`);
-            await aiService.handleAutoReply(tenantId, payload.conversationId, messageText);
-            console.log(`[FlowExecutor] ✅ AI auto-reply processing finished.`);
+
+            // Emit typing status before AI processing
+            eventBus.emit(SystemEvents.TYPING_STATUS, {
+                tenantId,
+                payload: { conversationId: payload.conversationId, isTyping: true }
+            });
+
+            try {
+                await aiService.handleAutoReply(tenantId, payload.conversationId, messageText);
+            } finally {
+                // Always stop typing indicator
+                eventBus.emit(SystemEvents.TYPING_STATUS, {
+                    tenantId,
+                    payload: { conversationId: payload.conversationId, isTyping: false }
+                });
+            }
         }
     }
 
@@ -130,10 +140,23 @@ export class FlowExecutor {
                     }
                 }
 
-                console.log(`[FlowExecutor] ✅ Triggering flow "${flow.name}"`);
-                // Terminate any existing sessions before starting new flow
-                await SessionService.terminateActiveSessions(payload.contactId, tenantId);
-                await this.runFlow(flow, payload);
+                // Emit typing status before flow execution
+                eventBus.emit(SystemEvents.TYPING_STATUS, {
+                    tenantId,
+                    payload: { conversationId: payload.conversationId, isTyping: true }
+                });
+
+                try {
+                    // Terminate any existing sessions before starting new flow
+                    await SessionService.terminateActiveSessions(payload.contactId, tenantId);
+                    await this.runFlow(flow, payload);
+                } finally {
+                    eventBus.emit(SystemEvents.TYPING_STATUS, {
+                        tenantId,
+                        payload: { conversationId: payload.conversationId, isTyping: false }
+                    });
+                }
+
                 triggered = true;
                 break; // 💡 Only trigger the first matching flow to prevent conflicts
             }
@@ -394,10 +417,18 @@ export class FlowExecutor {
 
                 console.log(`[FlowExecutor] 🧩 Template Components:`, JSON.stringify(components));
 
-                await chatService.sendMessage(payload.conversationId, '', 'TEMPLATE', flow.tenantId, {
+                await chatService.sendMessage(payload.conversationId, content, 'TEMPLATE', flow.tenantId, {
                     templateName: node.data.templateName,
                     languageCode: node.data.languageCode || 'en_US',
                     components: components
+                });
+                break;
+            case 'email':
+            case 'action_email':
+                const emailSubject = await this.interpolate(node.data.subject || 'Re: Inquiry', payload.contactId, flow.tenantId, variables);
+                await chatService.sendMessage(payload.conversationId, content, 'TEXT', flow.tenantId, {
+                    subject: emailSubject,
+                    channel: 'EMAIL'
                 });
                 break;
         }
