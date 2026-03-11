@@ -225,17 +225,21 @@ export class FlowExecutor {
             const nextNode = flow.nodes.find((n: any) => n.id === nextNodeId);
             await this.executeNode(nextNode, flow, payload, variables);
             return true;
-        } else {
-            // End of flow
+        } else if (handle) {
+            // If they clicked a button but it didn't lead anywhere, complete session and return true (handled)
             await SessionService.completeSession(session.id);
-            console.log(`[FlowExecutor] 🏁 Flow completed (or no matching path) for contact ${payload.contactId}`);
+            console.log(`[FlowExecutor] 🏁 Flow completed (no path for handle ${handle}) for contact ${payload.contactId}`);
+            return true;
+        } else {
+            // If they typed something that didn't match a button, return false so triggers can check it
+            console.log(`[FlowExecutor] ❓ No matching handle for input "${payload.text || payload.content}". Falling back to triggers.`);
             return false;
         }
     }
 
     private async getHandleForPayload(node: any, payload: any): Promise<string | undefined> {
         const text = (payload.text || payload.content || '').toLowerCase().trim();
-        const buttonId = payload.buttonId || payload.id;
+        const buttonId = payload.buttonId; // 💡 FIX: ONLY use buttonId, never message.id
         const type = node.data.type;
         const interactionType = node.data.interactionType || type.replace('interaction_', '');
 
@@ -515,9 +519,17 @@ export class FlowExecutor {
     }
 
     private findNextNode(sourceId: string, flow: any, handle?: string): string | null {
-        const edge = flow.edges.find((e: any) =>
-            e.source === sourceId && (handle ? (e.sourceHandle === handle || e.sourceHandle === null) : true)
-        );
+        const edge = flow.edges.find((e: any) => {
+            if (e.source !== sourceId) return false;
+
+            if (handle) {
+                // If a handle is provided (Button ID or List Menu), it MUST match exactly
+                return e.sourceHandle === handle;
+            } else {
+                // If no handle (Action node or typed input), only follow edges with null/empty handles
+                return e.sourceHandle === null || e.sourceHandle === undefined || e.sourceHandle === '';
+            }
+        });
         return edge ? edge.target : null;
     }
 

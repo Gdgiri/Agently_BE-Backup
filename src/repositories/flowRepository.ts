@@ -52,7 +52,16 @@ export class FlowRepository {
     }
 
     async delete(id: string, tenantId: string) {
-        return prisma.flow.deleteMany({ where: { id, tenantId } });
+        // 💡 PROTECTION: Delete dependent records first to avoid foreign key errors
+        // since some relations might be missing Cascade delete in the database
+        const flow = await prisma.flow.findFirst({ where: { id, tenantId } });
+        if (!flow) return null;
+
+        await prisma.flowExecution.deleteMany({ where: { flowId: id } });
+        await prisma.flowNode.deleteMany({ where: { flowId: id } });
+        await prisma.flowEdge.deleteMany({ where: { flowId: id } });
+
+        return prisma.flow.delete({ where: { id } });
     }
 
     async logExecution(data: { flowId: string; contactId?: string; status: string; currentState?: any; logs?: any }) {

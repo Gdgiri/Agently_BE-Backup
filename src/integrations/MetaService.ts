@@ -202,13 +202,24 @@ export class MetaService {
                 interactive: {
                     type: 'button',
                     header,
-                    body: { text: data.body },
+                    body: { text: data.body || 'Please select an option:' },
                     footer: data.footer ? { text: data.footer } : undefined,
                     action: {
-                        buttons: data.buttons.map(b => ({
-                            type: 'reply',
-                            reply: { id: b.id, title: b.title }
-                        }))
+                        buttons: (() => {
+                            const seen = new Set();
+                            return data.buttons.slice(0, 3).map(b => {
+                                let uniqueTitle = (b.title || 'Option').trim();
+                                // Meta limitation: Button titles must be unique
+                                while (seen.has(uniqueTitle.toLowerCase())) {
+                                    uniqueTitle += ' ';
+                                }
+                                seen.add(uniqueTitle.toLowerCase());
+                                return {
+                                    type: 'reply',
+                                    reply: { id: b.id, title: uniqueTitle }
+                                };
+                            });
+                        })()
                     }
                 }
             };
@@ -240,7 +251,7 @@ export class MetaService {
                 interactive: {
                     type: 'list',
                     header,
-                    body: { text: data.body },
+                    body: { text: data.body || 'Please select from the list:' },
                     footer: data.footer ? { text: data.footer } : undefined,
                     action: {
                         button: data.buttonName,
@@ -276,7 +287,7 @@ export class MetaService {
                 interactive: {
                     type: 'cta_url',
                     header,
-                    body: { text: data.body },
+                    body: { text: data.body || 'Click the button below:' },
                     footer: data.footer ? { text: data.footer } : undefined,
                     action: {
                         name: 'cta_url',

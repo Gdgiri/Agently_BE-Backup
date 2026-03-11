@@ -49,6 +49,17 @@ export class ChatRepository {
         buttonId?: string;
         mediaUrl?: string;
     }) {
+        // 💡 PROTECTION: If metaMessageId is provided, check if it already exists to avoid crashes
+        if (data.metaMessageId) {
+            const existing = await prisma.message.findUnique({
+                where: { metaMessageId: data.metaMessageId }
+            });
+            if (existing) {
+                console.log(`[ChatRepository] 🛡️ Duplicate message detected (metaId: ${data.metaMessageId}), skipping creation.`);
+                return existing;
+            }
+        }
+
         const message = await prisma.message.create({
             data: {
                 ...data,
