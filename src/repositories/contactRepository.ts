@@ -42,7 +42,6 @@ export class ContactRepository {
 
     async upsertByTelegram(telegramId: string, tenantId: string, name?: string, profilePicUrl?: string) {
         const existing = await prisma.contact.findFirst({
-            // @ts-expect-error: telegramId exists in DB but prisma client types are out of sync
             where: { telegramId, tenantId }
         });
 
@@ -57,7 +56,6 @@ export class ContactRepository {
         }
 
         return prisma.contact.create({
-            // @ts-expect-error: telegramId exists in DB but prisma client types are out of sync
             data: { telegramId, tenantId, name, profilePicUrl }
         });
     }
