@@ -48,15 +48,21 @@ export class CampaignService {
                 templateId: data.templateId,
                 tenantId: data.tenantId,
                 channel: data.channel || 'WHATSAPP',
+                slug: (data as any).slug || (data as any).key, // Support both 'slug' or 'key' from frontend wizard
+                triggerKeywords: (data as any).triggerKeywords,
                 templateParams: data.templateParams || [],
+                serviceInterest: (data as any).serviceInterest,
                 scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
                 recipients: {
                     createMany: {
                         data: contactIds.map(contactId => ({ contactId })),
                     },
                 },
+                products: (data as any).productIds ? {
+                    connect: (data as any).productIds.map((id: string) => ({ id }))
+                } : undefined
             },
-            include: { recipients: true },
+            include: { recipients: true, products: true },
         });
 
         return campaign;
@@ -247,8 +253,43 @@ export class CampaignService {
             data: {
                 name: data.name,
                 templateParams: data.templateParams,
+                triggerKeywords: data.triggerKeywords,
+                serviceInterest: data.serviceInterest,
+                slug: data.slug || data.key,
+                products: data.productIds ? {
+                    set: data.productIds.map((id: string) => ({ id }))
+                } : undefined
             }
         });
+    }
+
+    async verifyKeyword(keyword: string, tenantId: string) {
+        // Check campaigns
+        const existingCampaign = await prisma.campaign.findFirst({
+            where: {
+                tenantId,
+                triggerKeywords: {
+                    contains: keyword
+                }
+            }
+        });
+
+        if (existingCampaign) return { available: false, type: 'CAMPAIGN', name: existingCampaign.name };
+
+        // Check flows triggerKeywords
+        const existingFlow = await (prisma as any).flow.findFirst({
+            where: {
+                tenantId,
+                data: {
+                    path: ['triggerKeywords'],
+                    array_contains: keyword
+                }
+            }
+        });
+
+        if (existingFlow) return { available: false, type: 'FLOW', name: existingFlow.name };
+
+        return { available: true };
     }
 
     async delete(id: string, tenantId: string) {

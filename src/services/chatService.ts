@@ -371,6 +371,42 @@ export class ChatService {
 
         const contact = await contactRepository.upsert(from, tenant.id);
         const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id);
+
+        // 🎯 CAMPAIGN DETECTION (Senior Implementation):
+        // If the message is a reply to an existing ID, check if it was a Campaign
+        let campaignId = null;
+        if (interactiveData?.contextId) {
+            const recipient = await prisma.campaignRecipient.findFirst({
+                where: { metaMessageId: interactiveData.contextId },
+                include: { campaign: true }
+            });
+
+            if (recipient) {
+                campaignId = recipient.campaignId;
+                console.log(`[ChatService] 📈 User replied to Campaign: ${recipient.campaign.name}`);
+                
+                // 1. Set context on conversation
+                await prisma.conversation.update({
+                    where: { id: conversation.id },
+                    data: { activeCampaignId: campaignId }
+                });
+
+                // 2. Auto-tag the contact with the Campaign Name
+                const tagName = recipient.campaign.name;
+                const tag = await prisma.tag.upsert({
+                    where: { name_tenantId: { name: tagName, tenantId: tenant.id } },
+                    update: {},
+                    create: { name: tagName, tenantId: tenant.id }
+                });
+
+                await prisma.contactTag.upsert({
+                    where: { contactId_tagId: { contactId: contact.id, tagId: tag.id } },
+                    update: {},
+                    create: { contactId: contact.id, tagId: tag.id }
+                });
+            }
+        }
+
         const message = await chatRepository.createMessage({
             conversationId: conversation.id,
             tenantId: tenant.id,
@@ -388,6 +424,7 @@ export class ChatService {
 
         return message;
     }
+
 
     async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string; mediaUrl?: string }) {
         const prisma = (await import('../config/database')).default;
@@ -436,6 +473,7 @@ export class ChatService {
         };
 
         eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
+
         return message;
     }
 
@@ -493,6 +531,7 @@ export class ChatService {
         };
 
         eventBus.emitSystemEvent(SystemEvents.MESSAGE_RECEIVED, tenant.id, eventPayload);
+
         return message;
     }
 

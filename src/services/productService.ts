@@ -25,10 +25,25 @@ export class ProductService {
             throw new Error('Meta requires public HTTPS image URL');
         }
 
-        // 2. Save product locally first
+        // 2. Extract metadata (fields that aren't top-level model properties)
+        const { title, description, price, currency, category, imageUrl, status, availability, brand, condition, link, salePrice, ...metadata } = data;
+
+        // 3. Save product locally first
         const product = await prisma.product.create({
             data: {
-                ...data,
+                title,
+                description,
+                price,
+                currency,
+                category,
+                imageUrl,
+                status: status || 'ACTIVE',
+                availability,
+                brand,
+                condition,
+                link,
+                salePrice,
+                metadata: metadata && Object.keys(metadata).length > 0 ? metadata : null,
                 tenantId
             }
         });
@@ -121,9 +136,32 @@ export class ProductService {
     }
 
     async update(id: string, tenantId: string, data: any) {
+        const { title, description, price, currency, category, imageUrl, status, availability, brand, condition, link, salePrice, metaId, ...metadata } = data;
+
+        const updateData: any = {
+            title,
+            description,
+            price,
+            currency,
+            category,
+            imageUrl,
+            status,
+            availability,
+            brand,
+            condition,
+            link,
+            salePrice,
+            metaId
+        };
+
+        // Only update metadata if any extra fields are provided
+        if (metadata && Object.keys(metadata).length > 0) {
+            updateData.metadata = metadata;
+        }
+
         return prisma.product.update({
             where: { id },
-            data
+            data: updateData
         });
     }
 
@@ -291,5 +329,38 @@ export class ProductService {
             message: `Synced ${totalSynced} products from ${syncedCatalogues.length} catalogues.`,
             catalogueId: syncedCatalogues[0] // Return the first one for backward compatibility or simplistic UI needs
         };
+    }
+
+    async addKnowledge(productId: string, tenantId: string, data: { title: string, type: string, content: string, url?: string }) {
+        const product = await prisma.product.findFirst({ where: { id: productId, tenantId } });
+        if (!product) throw new Error('Product not found');
+
+        // Create a RAG Source linked to this product
+        const source = await (prisma as any).ragSource.create({
+            data: {
+                tenantId,
+                productId,
+                title: data.title,
+                type: data.type || 'BOT_DOC', 
+                content: data.content,
+                url: data.url,
+                status: 'PROCESSED'
+            }
+        });
+
+        // Trigger indexing (Simple chunking)
+        const chunks = data.content.split(/\n\s*\n/);
+        const { ragChunkRepository } = await import('../repositories/ragChunkRepository');
+        
+        for (const chunkText of chunks) {
+            if (chunkText.trim().length < 10) continue;
+            await ragChunkRepository.create({
+                sourceId: source.id,
+                content: chunkText.trim(),
+                embedding: [] // Embedding is usually handled by a background worker or provider
+            });
+        }
+
+        return source;
     }
 }

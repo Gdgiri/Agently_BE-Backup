@@ -80,8 +80,21 @@ export const syncCatalogue = async (req: TenantRequest, res: Response) => {
     } catch (error) {
         console.error('Error syncing catalogue:', error);
         res.status(500).json({
-            success: false,
+            success: false, 
             message: error instanceof Error ? error.message : 'Failed to sync catalogue'
         });
+    }
+};
+
+export const addKnowledge = async (req: TenantRequest, res: Response) => {
+    try {
+        const tenantId = req.tenant?.id;
+        if (!tenantId) return res.status(401).json({ message: 'Unauthorized' });
+        const { id } = req.params;
+        const knowledge = await productService.addKnowledge(id as string, tenantId, req.body);
+        res.status(201).json({ success: true, data: knowledge });
+    } catch (error) {
+        console.error('Error adding knowledge:', error);
+        res.status(500).json({ success: false, message: 'Failed to add knowledge' });
     }
 };

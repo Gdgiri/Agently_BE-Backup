@@ -83,9 +83,10 @@ export class WhatsAppWebhookHandler {
 
                                     const metaMessageId = message.id;
                                     const wabaId = entry.id;
+                                    const contextId = message.context?.id || null;
 
                                     // console.log(`[Webhook] Processing background message: type=${message.type}, content="${content}"`);
-                                    await chatService.handleInboundMessage(wabaId, from, content, metaMessageId, interactiveData);
+                                    await chatService.handleInboundMessage(wabaId, from, content, metaMessageId, { ...interactiveData, contextId });
                                 }
                             }
 

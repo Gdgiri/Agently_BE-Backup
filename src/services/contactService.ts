@@ -2,6 +2,7 @@
 import { contactRepository } from '../repositories/contactRepository';
 import { tagRepository } from '../repositories/tagRepository';
 import { eventBus, SystemEvents } from '../events/eventBus';
+import prisma from '../config/database';
 
 export class ContactService {
     async getAll(tenantId: string) {
@@ -46,8 +47,50 @@ export class ContactService {
         return contactRepository.upsert(phoneNumber, tenantId, name);
     }
 
-    async update(id: string, tenantId: string, data: { name?: string; email?: string; company?: string; phoneNumber?: string }) {
+    async update(id: string, tenantId: string, data: { name?: string; email?: string; company?: string; phoneNumber?: string; leadStage?: string; serviceInterest?: string; assignedStaffId?: string; sourceCampaignId?: string }) {
         return contactRepository.update(id, tenantId, data);
+    }
+
+    /**
+     * Derives lead stage based on appointments.
+     */
+    async deriveAndSetLeadStage(contactId: string, tenantId: string) {
+        try {
+            const latestAppt = await prisma.appointment.findFirst({
+                where: { contactId, tenantId },
+                orderBy: { startTime: 'desc' }
+            });
+
+            let stage = 'NEW';
+            if (latestAppt) {
+                switch (latestAppt.status) {
+                    case 'SCHEDULED':
+                    case 'CONFIRMED':
+                        stage = 'VIEWING_SCHEDULED';
+                        break;
+                    case 'COMPLETED':
+                        stage = 'CLOSED_WON';
+                        break;
+                    case 'CANCELLED':
+                        stage = 'LOST';
+                        break;
+                    case 'PENDING':
+                    default:
+                        stage = 'HOT_LEAD';
+                        break;
+                }
+            }
+
+            // Apply update only if we calculated something meaningful
+            if (stage !== 'NEW' || latestAppt) {
+                await this.update(contactId, tenantId, { leadStage: stage });
+                console.log(`[CRM] Lead ${contactId} promoted to stage: ${stage}`);
+            }
+            return stage;
+        } catch (err) {
+            console.error(`[CRM] Stage derivation failed for contact ${contactId}:`, err);
+            return null;
+        }
     }
 
     async addTag(contactId: string, tagId: string, tenantId: string) {

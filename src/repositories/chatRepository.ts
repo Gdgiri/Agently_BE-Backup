@@ -96,10 +96,11 @@ export class ChatRepository {
         });
     }
 
-    async findMessages(conversationId: string, tenantId: string) {
+    async findMessages(conversationId: string, tenantId: string, take?: number, orderByDirection: 'asc' | 'desc' = 'asc') {
         return prisma.message.findMany({
             where: { conversationId, tenantId },
-            orderBy: { createdAt: 'asc' }
+            orderBy: { createdAt: orderByDirection },
+            take
         });
     }
 

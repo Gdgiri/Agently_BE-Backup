@@ -17,12 +17,24 @@ export class AppointmentRepository {
         });
     }
 
-    async create(data: { contactId: string; tenantId: string; staffId?: string; startTime: Date; endTime: Date; notes?: string }) {
+    async create(data: { contactId: string; tenantId: string; staffId?: string | null; serviceInterest?: string | null; campaignId?: string | null; startTime: Date; endTime: Date; notes?: string }) {
         return prisma.appointment.create({ data, include: { contact: true, staff: true } });
     }
 
     async update(id: string, data: any) {
         return prisma.appointment.update({ where: { id }, data, include: { contact: true, staff: true } });
+    }
+
+    async findLatestForContact(contactId: string, tenantId: string) {
+        return prisma.appointment.findFirst({
+            where: { 
+                contactId, 
+                tenantId,
+                status: { in: ['PENDING', 'SCHEDULED'] },
+                startTime: { gte: new Date() } // Only consider future appointments
+            },
+            orderBy: { startTime: 'desc' }
+        });
     }
 }
 

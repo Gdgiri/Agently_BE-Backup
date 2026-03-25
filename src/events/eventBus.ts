@@ -8,7 +8,10 @@ export enum SystemEvents {
     TAG_ADDED = 'TAG_ADDED',
     TEMPLATE_STATUS_CHANGED = 'TEMPLATE_STATUS_CHANGED',
     CAMPAIGN_UPDATED = 'CAMPAIGN_UPDATED',
-    TYPING_STATUS = 'TYPING_STATUS'
+    TYPING_STATUS = 'TYPING_STATUS',
+    LEAD_CREATED = 'lead.created',
+    LEAD_ENRICHED = 'lead.enriched',
+    LEAD_SCORED = 'lead.scored'
 }
 
 class EventBus extends EventEmitter {

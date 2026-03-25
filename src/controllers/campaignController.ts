@@ -50,6 +50,15 @@ export class CampaignController {
             res.json({ success: true, message: 'Campaign deleted successfully' });
         } catch (error) { next(error); }
     }
+
+    async verifyKeyword(req: TenantRequest, res: Response, next: NextFunction) {
+        try {
+            const { key } = req.query;
+            if (!key) return res.status(400).json({ error: 'Keyword required' });
+            const result = await campaignService.verifyKeyword(key as string, req.tenant!.id);
+            res.json({ success: true, data: result });
+        } catch (error) { next(error); }
+    }
 }
 
 export const campaignController = new CampaignController();

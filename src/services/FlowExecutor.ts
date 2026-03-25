@@ -26,7 +26,16 @@ export class FlowExecutor {
         if (payload.direction?.toLowerCase() === 'outbound') return;
 
         const isInteractive = !!(payload.buttonId || payload.listId);
+        const isAIButton = payload.buttonId?.startsWith('ai_btn_');
         let triggered = false;
+
+        // 🧠 AI PRIORITY OVERRIDE: 
+        // If the user clicked an AI-generated button, they are interacting with the AI.
+        // We MUST terminate any active flow sessions to prevent the AI from being 'trapped'.
+        if (isAIButton) {
+            console.log(`[FlowExecutor] 🤖 AI Button detected (${payload.buttonId}). Terminating existing sessions for AI take-over.`);
+            await SessionService.terminateActiveSessions(contactId, tenantId);
+        }
 
         // 1. Check for active session FIRST
         const activeSession = await SessionService.getActiveSession(contactId, tenantId, channel);
@@ -34,7 +43,24 @@ export class FlowExecutor {
         if (activeSession) {
             console.log(`[FlowExecutor] 🔄 Resuming session for contact ${contactId} at node ${activeSession.currentState.currentNodeId}`);
             const resumed = await this.resumeFlow(activeSession, payload);
-            if (resumed) return; // Exit - session handled it
+            
+            if (resumed) {
+                return; // Exit - session handled it
+            }
+
+            // 🛡️ RE-PROMPT GUARD (Flow Crossing Fix): 
+            // If in an enquiry/important flow, we re-prompt the current node rather than falling back to AI.
+            const flowName = (activeSession.flow?.name || '').toLowerCase();
+            if (flowName.includes('enquiry') || flowName.includes('lead') || flowName.includes('vanmegam')) {
+                console.log(`[FlowExecutor] 🛡️ Flow Priority Guard: Re-prompting user for flow "${activeSession.flow.name}"`);
+                const currentNode = activeSession.flow.nodes.find((n: any) => n.id === activeSession.currentState.currentNodeId);
+                if (currentNode) {
+                    // We can re-execute the same node to prompt again.
+                    await this.executeNode(currentNode, activeSession.flow, payload, activeSession.currentState.variables);
+                    return; // Mutes all trigger fallbacks and AI Auto-replies!
+                }
+            }
+
             console.log(`[FlowExecutor] ⚠️ Session failed to handle input. Continuing to triggers.`);
         }
 
@@ -50,7 +76,10 @@ export class FlowExecutor {
         }
 
         // 4. Fallback to AI Auto-Reply if enabled
-        if (!triggered && !isInteractive) {
+        // 🚦 PRIORITY GATE: Critical flows (enquiry/lead/vanmegam) are protected by a return early guard above.
+        // For other flows, if they can't handle the input, we allow AI to take over so the bot isn't silent.
+        // 🤖 AI ALLOWANCE: We allow AI to handle input if no trigger matched AND (it's not interactive OR it's an AI-specific button)
+        if (!triggered && (!isInteractive || isAIButton)) {
             const messageText = payload.text || payload.content || '';
 
             // Emit typing status before AI processing
@@ -60,7 +89,20 @@ export class FlowExecutor {
             });
 
             try {
-                await aiService.handleAutoReply(tenantId, payload.conversationId, messageText);
+                const response: any = await aiService.handleAutoReply(tenantId, payload.conversationId, messageText);
+                if (response) {
+                    if (typeof response === 'string') {
+                        await chatService.sendMessage(payload.conversationId, response, 'TEXT', tenantId);
+                    } else if (response.interactive) {
+                        // Handle Agentic UI (Interactive AI response)
+                        await chatService.sendMessage(payload.conversationId, response.interactive.text || response.reply, response.interactive.type, tenantId, {
+                            buttons: response.interactive.buttons,
+                            sections: response.interactive.sections
+                        });
+                    }
+                }
+            } catch (error) {
+                console.error('[FlowExecutor] AI Auto-Reply error:', error);
             } finally {
                 // Always stop typing indicator
                 eventBus.emit(SystemEvents.TYPING_STATUS, {
@@ -161,17 +203,21 @@ export class FlowExecutor {
                 break; // 💡 Only trigger the first matching flow to prevent conflicts
             }
 
-            // 💡 AI INTENT FALLBACK: If still not triggered by keywords, ask Gemini
+            // 💡 AI INTENT FALLBACK (DISABLED): User requested flows to only trigger by exact keyword.
+            // Conversational triggers are handled by the AI Auto-Reply (RAG) instead.
+            /*
             if (!triggered && triggerType === 'INBOUND_MESSAGE') {
                 console.log(`[FlowExecutor] 🧠 No keyword match. Trying AI intent fallback...`);
-                const matchedFlow = await aiService.matchIntentToFlow(tenantId, messageText.toLowerCase().trim(), flows);
-                if (matchedFlow) {
-                    console.log(`[FlowExecutor] ✅ AI matched intent to flow "${matchedFlow.name}"`);
+                const matchedFlowId = await aiService.matchIntentToFlow(tenantId, messageText.toLowerCase().trim(), flows);
+                if (matchedFlowId) {
+                    console.log(`[FlowExecutor] ✅ AI matched intent to flow ID: ${matchedFlowId}`);
                     await SessionService.terminateActiveSessions(payload.contactId, tenantId);
-                    await this.runFlow(matchedFlow, payload);
+                    const flow = flows.find(f => f.id === matchedFlowId);
+                    if (flow) await this.runFlow(flow, payload);
                     triggered = true;
                 }
             }
+            */
 
             return triggered;
         } catch (error) {

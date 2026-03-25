@@ -20,6 +20,9 @@ import webhookOrderRoutes from './webhookOrders';
 import settingsRoutes from './settings';
 import broadcastRoutes from './broadcast.routes';
 import uploadRoutes from './upload';
+import staffRoutes from './staff';
+import leadIntelligenceRoutes from '../modules/lead-intelligence/routes/leadIntelligence.routes';
+import botStudioRoutes from '../modules/bot-studio/routes/botStudio.routes';
 import { authenticate } from '../middlewares/auth';
 import { resolveTenant } from '../middlewares/tenantResolver';
 
@@ -52,5 +55,8 @@ router.use('/tenant', tenantRoutes);
 router.use('/webhook-orders', webhookOrderRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/broadcast', broadcastRoutes);
+router.use('/staff', staffRoutes);
+router.use('/leads', leadIntelligenceRoutes);
+router.use('/bot-studio', botStudioRoutes);
 
 export default router;

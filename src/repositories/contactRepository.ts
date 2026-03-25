@@ -5,7 +5,11 @@ export class ContactRepository {
     async findAll(tenantId: string) {
         return prisma.contact.findMany({
             where: { tenantId },
-            include: { tags: { include: { tag: true } } },
+            include: { 
+                tags: { include: { tag: true } },
+                assignedStaff: { select: { id: true, name: true } },
+                sourceCampaign: { select: { id: true, name: true, slug: true } }
+            },
             orderBy: { createdAt: 'desc' },
         });
     }
@@ -13,7 +17,12 @@ export class ContactRepository {
     async findById(id: string, tenantId: string) {
         return prisma.contact.findFirst({
             where: { id, tenantId },
-            include: { tags: { include: { tag: true } }, conversations: true },
+            include: { 
+                tags: { include: { tag: true } }, 
+                conversations: true,
+                assignedStaff: { select: { id: true, name: true } },
+                sourceCampaign: { select: { id: true, name: true, slug: true } }
+            },
         });
     }
 

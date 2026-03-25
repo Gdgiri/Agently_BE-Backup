@@ -8,55 +8,77 @@ datasource db {
 }
 
 model Tenant {
-  id                    String                @id @default(uuid())
-  name                  String
-  wabaId                String?               @unique
-  phoneNumberId         String?
-  accessToken           String?               @db.Text
-  verifyToken           String?
-  instagramPageId       String?               @unique // FB Page ID for sending
-  instagramBusinessId   String?               // IG Business Account ID for receiving
-  instagramAccessToken  String?               @db.Text
-  instagramVerifyToken  String?
-  facebookPageId        String?               @unique
-  facebookAccessToken   String?               @db.Text
-  facebookVerifyToken   String?
-  telegramBotToken      String?               @db.Text
-  telegramBotUsername   String?
-  emailAddress          String?
-  emailImapHost         String?
-  emailImapPort         Int?
-  emailSmtpHost         String?
-  emailSmtpPort         Int?
-  emailUser             String?
-  emailPassword         String?               @db.Text
-  country               String                @default("US")
-  currency              String                @default("USD")
-  createdAt             DateTime              @default(now())
-  updatedAt             DateTime              @updatedAt
-  catalogueIds          Json?
-  geminiApiKey          String?               @db.Text
-  geminiModel           String?               @default("gemini-1.5-flash")
-  businessId            String?
-  catalogToken          String?               @db.Text
-  aiLogs                AIGenerationLog[]
-  apiKeys               ApiKey[]
-  appointments          Appointment[]
-  auditLogs             AuditLog[]
-  campaigns             Campaign[]
-  catalogs              Catalog[]
-  contacts              Contact[]
-  flows                 Flow[]
-  integrations          Integration[]
-  templates             MessageTemplate[]
-  orders                Order[]
-  products              Product[]
-  staff                 Staff[]
-  tags                  Tag[]
-  users                 User[]
-  webhooks              WebhookSubscription[]
-  tenantSettings        TenantSetting[]
-  broadcasts            Broadcast[]
+  id                   String                @id @default(uuid())
+  name                 String
+  wabaId               String?               @unique
+  phoneNumberId        String?
+  accessToken          String?               @db.Text
+  verifyToken          String?
+  country              String                @default("US")
+  currency             String                @default("USD")
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  catalogueIds         Json?
+  businessId           String?
+  catalogToken         String?               @db.Text
+  instagramAccessToken String?               @db.Text
+  instagramPageId      String?               @unique
+  instagramVerifyToken String?
+  instagramBusinessId  String?
+  geminiApiKey         String?               @db.Text
+  geminiModel          String?               @default("gemini-1.5-flash")
+  facebookAccessToken  String?               @db.Text
+  facebookPageId       String?               @unique
+  facebookVerifyToken  String?
+  telegramBotToken     String?               @db.Text
+  telegramBotUsername  String?
+  emailAddress         String?
+  emailImapHost        String?
+  emailImapPort        Int?
+  emailPassword        String?               @db.Text
+  emailSmtpHost        String?
+  emailSmtpPort        Int?
+  emailUser            String?
+  aiLogs               AIGenerationLog[]
+  apiKeys              ApiKey[]
+  appointments         Appointment[]
+  auditLogs            AuditLog[]
+  botPersona           BotPersona?
+  broadcasts           Broadcast[]
+  campaigns            Campaign[]
+  catalogs             Catalog[]
+  contacts             Contact[]
+  enrichedLeads        EnrichedLead[]
+  flows                Flow[]
+  integrations         Integration[]
+  leadScores           LeadScore[]
+  mapLeads             MapLead[]
+  templates            MessageTemplate[]
+  orders               Order[]
+  products             Product[]
+  ragSources           RagSource[]
+  scrapedData          ScrapedData[]
+  staff                Staff[]
+  tags                 Tag[]
+  tenantSettings       TenantSetting[]
+  users                User[]
+  webhooks             WebhookSubscription[]
+}
+
+model BotPersona {
+  id                 String   @id @default(uuid())
+  tenantId           String   @unique
+  name               String   @default("AI Assistant")
+  tone               String   @default("Helpful and Professional")
+  prompt             String   @db.Text
+  autoReplyEnabled   Boolean  @default(false)
+  useCatalog         Boolean  @default(true)
+  useLeadRAG         Boolean  @default(true)
+  useStudioKnowledge Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  useAppointments    Boolean  @default(false)
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
 
 model Broadcast {
@@ -64,34 +86,39 @@ model Broadcast {
   title           String
   message         String   @db.Text
   mediaUrl        String?  @db.Text
-  channel         String   @default("WHATSAPP")
   totalRecipients Int      @default(0)
   totalSent       Int      @default(0)
   totalFailed     Int      @default(0)
   tenantId        String
-  tenant          Tenant   @relation(fields: [tenantId], references: [id])
   createdAt       DateTime @default(now())
+  channel         String   @default("WHATSAPP")
+  tenant          Tenant   @relation(fields: [tenantId], references: [id])
 
   @@index([tenantId])
 }
 
 model Campaign {
-  id             String              @id @default(uuid())
-  name           String
-  templateId     String
-  channel        String              @default("WHATSAPP")
-  status         String              @default("DRAFT")
-  scheduledAt    DateTime?
-  completedAt    DateTime?
-  totalSent      Int                 @default(0)
-  totalFailed    Int                 @default(0)
-  totalDelivered Int                 @default(0)
-  totalRead      Int                 @default(0)
-  templateParams Json?
-  tenantId       String
-  createdAt      DateTime            @default(now())
-  tenant         Tenant              @relation(fields: [tenantId], references: [id])
-  recipients     CampaignRecipient[]
+  id                 String              @id @default(uuid())
+  name               String
+  templateId         String
+  status             String              @default("DRAFT")
+  scheduledAt        DateTime?
+  completedAt        DateTime?
+  totalSent          Int                 @default(0)
+  totalFailed        Int                 @default(0)
+  tenantId           String
+  slug               String?             @unique
+  createdAt          DateTime            @default(now())
+  templateParams     Json?
+  serviceInterest    String?
+  triggerKeywords    String?
+  totalDelivered     Int                 @default(0)
+  totalRead          Int                 @default(0)
+  channel            String              @default("WHATSAPP")
+  tenant             Tenant              @relation(fields: [tenantId], references: [id])
+  recipients         CampaignRecipient[]
+  attributedContacts Contact[]           @relation("CampaignToContact")
+  products           Product[]           @relation("CampaignProducts")
 
   @@index([tenantId], map: "Campaign_tenantId_fkey")
 }
@@ -102,10 +129,10 @@ model CampaignRecipient {
   contactId     String
   status        String    @default("PENDING")
   sentAt        DateTime?
-  deliveredAt   DateTime?
-  readAt        DateTime?
-  metaMessageId String?   @unique
   errorMessage  String?
+  deliveredAt   DateTime?
+  metaMessageId String?   @unique
+  readAt        DateTime?
   retryCount    Int       @default(0)
   campaign      Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   contact       Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
@@ -145,13 +172,13 @@ model Permission {
 
 model ApiKey {
   id        String    @id @default(uuid())
-  key       String    @unique // wa_live_xxxx
-  name      String? // e.g. "Main Website"
-  status    String    @default("ACTIVE") // ACTIVE, REVOKED
+  key       String    @unique
   tenantId  String
-  tenant    Tenant    @relation(fields: [tenantId], references: [id])
   createdAt DateTime  @default(now())
   lastUsed  DateTime?
+  name      String?
+  status    String    @default("ACTIVE")
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
 
   @@index([tenantId], map: "ApiKey_tenantId_fkey")
 }
@@ -172,37 +199,47 @@ model AuditLog {
 model Contact {
   id                 String              @id @default(uuid())
   phoneNumber        String?
-  instagramId        String?
-  telegramId         String?
   name               String?
   tenantId           String
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   company            String?
   email              String?
+  instagramId        String?
   profilePicUrl      String?             @db.Text
+  telegramId         String?
+  leadStage          String?             @default("NEW")
+  serviceInterest    String?
+  interestPrice      String?
+  assignedStaffId    String?
+  sourceCampaignId   String?
   appointments       Appointment[]
+  campaignRecipients CampaignRecipient[]
+  assignedStaff      Staff?              @relation(fields: [assignedStaffId], references: [id])
+  sourceCampaign     Campaign?           @relation("CampaignToContact", fields: [sourceCampaignId], references: [id])
   tenant             Tenant              @relation(fields: [tenantId], references: [id])
   tags               ContactTag[]
   conversations      Conversation[]
   orders             Order[]
-  campaignRecipients CampaignRecipient[]
 
   @@unique([phoneNumber, tenantId])
   @@unique([instagramId, tenantId])
   @@unique([telegramId, tenantId])
   @@index([tenantId], map: "Contact_tenantId_fkey")
+  @@index([assignedStaffId], map: "Contact_assignedStaffId_fkey")
+  @@index([sourceCampaignId], map: "Contact_sourceCampaignId_fkey")
 }
 
 model Conversation {
-  id            String    @id @default(uuid())
-  contactId     String
-  tenantId      String
-  channel       String    @default("WHATSAPP")
-  lastMessageAt DateTime  @default(now())
-  status        String    @default("OPEN")
-  contact       Contact   @relation(fields: [contactId], references: [id])
-  messages      Message[]
+  id               String    @id @default(uuid())
+  contactId        String
+  tenantId         String
+  lastMessageAt    DateTime  @default(now())
+  status           String    @default("OPEN")
+  activeCampaignId String?
+  channel          String    @default("WHATSAPP")
+  contact          Contact   @relation(fields: [contactId], references: [id])
+  messages         Message[]
 
   @@index([tenantId])
   @@index([contactId], map: "Conversation_contactId_fkey")
@@ -215,13 +252,13 @@ model Message {
   senderId       String?
   content        String       @db.Text
   type           String       @default("TEXT")
-  channel        String       @default("WHATSAPP")
   direction      String
   status         String       @default("SENT")
   metaMessageId  String?      @unique
-  mediaUrl       String?      @db.Text
-  buttonId       String?
   createdAt      DateTime     @default(now())
+  channel        String       @default("WHATSAPP")
+  buttonId       String?
+  mediaUrl       String?      @db.Text
   conversation   Conversation @relation(fields: [conversationId], references: [id])
 
   @@index([tenantId])
@@ -257,9 +294,9 @@ model MessageTemplate {
   language       String
   content        Json
   status         String                  @default("PENDING")
-  metaTemplateId String?
-  lastSyncedAt   DateTime?
   tenantId       String
+  lastSyncedAt   DateTime?
+  metaTemplateId String?
   tenant         Tenant                  @relation(fields: [tenantId], references: [id])
   history        TemplateStatusHistory[]
 
@@ -283,8 +320,8 @@ model Flow {
   name        String
   triggerType String
   isEnabled   Boolean         @default(true)
-  channel     String          @default("WHATSAPP")
   tenantId    String
+  channel     String          @default("WHATSAPP")
   tenant      Tenant          @relation(fields: [tenantId], references: [id])
   edges       FlowEdge[]
   executions  FlowExecution[]
@@ -320,10 +357,10 @@ model FlowExecution {
   flowId       String
   contactId    String?
   status       String   @default("RUNNING")
-  channel      String   @default("WHATSAPP")
   currentState Json?
   logs         Json?
   createdAt    DateTime @default(now())
+  channel      String   @default("WHATSAPP")
   flow         Flow     @relation(fields: [flowId], references: [id])
 
   @@index([flowId], map: "FlowExecution_flowId_fkey")
@@ -346,25 +383,28 @@ model Order {
 }
 
 model Product {
-  id           String    @id @default(uuid())
+  id           String      @id @default(uuid())
   tenantId     String
   title        String
-  description  String?   @db.Text
-  price        Decimal   @db.Decimal(10, 2)
-  currency     String    @default("USD")
+  description  String?     @db.Text
+  price        Decimal     @db.Decimal(10, 2)
+  currency     String      @default("USD")
   category     String?
   imageUrl     String?
-  status       String    @default("ACTIVE")
+  status       String      @default("ACTIVE")
   metaId       String?
   lastSyncedAt DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  availability String    @default("in stock")
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  availability String      @default("in stock")
   brand        String?
-  condition    String    @default("new")
-  link         String?   @db.Text
-  salePrice    Decimal?  @db.Decimal(10, 2)
-  tenant       Tenant    @relation(fields: [tenantId], references: [id])
+  condition    String      @default("new")
+  link         String?     @db.Text
+  salePrice    Decimal?    @db.Decimal(10, 2)
+  metadata     Json?
+  tenant       Tenant      @relation(fields: [tenantId], references: [id])
+  ragSources   RagSource[]
+  campaigns    Campaign[]  @relation("CampaignProducts")
 
   @@unique([metaId, tenantId])
   @@index([tenantId], map: "Product_tenantId_fkey")
@@ -394,17 +434,19 @@ model OrderItem {
 }
 
 model Appointment {
-  id        String   @id @default(uuid())
-  contactId String
-  tenantId  String
-  staffId   String?
-  startTime DateTime
-  endTime   DateTime
-  status    String   @default("SCHEDULED")
-  notes     String?
-  contact   Contact  @relation(fields: [contactId], references: [id])
-  staff     Staff?   @relation(fields: [staffId], references: [id])
-  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  id              String   @id @default(uuid())
+  contactId       String
+  tenantId        String
+  staffId         String?
+  serviceInterest String?
+  campaignId      String?
+  startTime       DateTime
+  endTime         DateTime
+  status          String   @default("SCHEDULED")
+  notes           String?
+  contact         Contact  @relation(fields: [contactId], references: [id])
+  staff           Staff?   @relation(fields: [staffId], references: [id])
+  tenant          Tenant   @relation(fields: [tenantId], references: [id])
 
   @@index([contactId], map: "Appointment_contactId_fkey")
   @@index([staffId], map: "Appointment_staffId_fkey")
@@ -412,12 +454,16 @@ model Appointment {
 }
 
 model Staff {
-  id           String        @id @default(uuid())
-  name         String
-  role         String?
-  tenantId     String
-  appointments Appointment[]
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  id               String        @id @default(uuid())
+  name             String
+  role             String?
+  tenantId         String
+  isActive         Boolean       @default(true)
+  phoneNumber      String?
+  appointments     Appointment[]
+  assignedContacts Contact[]
+  mapLeads         MapLead[]
+  tenant           Tenant        @relation(fields: [tenantId], references: [id])
 
   @@unique([name, tenantId])
   @@index([tenantId], map: "Staff_tenantId_fkey")
@@ -464,9 +510,6 @@ model EventLog {
   createdAt DateTime @default(now())
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// WebhookOrder — stores inbound orders from external client websites via webhook
-// ──────────────────────────────────────────────────────────────────────────────
 model WebhookOrder {
   id            String    @id @default(cuid())
   clientId      String
@@ -474,27 +517,21 @@ model WebhookOrder {
   customerName  String?
   phone         String?
   total         Float?
-  orderStatus   String? // e.g. "pending", "confirmed", "shipped", "delivered", "cancelled"
-  paymentStatus String? // e.g. "unpaid", "paid", "refunded", "failed"
-  paymentMethod String? // e.g. "Razorpay", "Stripe", "Cash"
-  paymentAmount Float? // actual amount paid (may differ from order total)
-  paidAt        DateTime? // timestamp when payment was confirmed
   rawPayload    Json
   source        String    @default("webhook")
   createdAt     DateTime  @default(now())
+  orderStatus   String?
+  paymentStatus String?
   updatedAt     DateTime  @default(now()) @updatedAt
+  paymentMethod String?
+  paymentAmount Float?
+  paidAt        DateTime?
 
-  // Unique per tenant+orderId so incoming updates upsert instead of duplicate
   @@unique([clientId, orderId])
   @@index([clientId])
   @@index([orderId])
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// TenantSetting — generic key/value store scoped per tenant.
-// Used to store webhook_token and other per-tenant config.
-// key examples: "webhook_token"
-// ──────────────────────────────────────────────────────────────────────────────
 model TenantSetting {
   id        String   @id @default(cuid())
   tenantId  String
@@ -506,4 +543,114 @@ model TenantSetting {
 
   @@unique([tenantId, key])
   @@index([tenantId])
+}
+
+model MapLead {
+  id               String         @id @default(uuid())
+  tenantId         String
+  name             String
+  phone            String?
+  address          String?        @db.Text
+  rating           Float?
+  website          String?
+  lat              Float?
+  lng              Float?
+  source           String         @default("google_maps")
+  rawJson          Json?
+  createdAt        DateTime       @default(now())
+  jobId            String?
+  userRatingsTotal Int?
+  staffId          String?
+  status           String         @default("NEW")
+  enrichedLeads    EnrichedLead[]
+  staff            Staff?         @relation(fields: [staffId], references: [id])
+  tenant           Tenant         @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([staffId], map: "MapLead_staffId_fkey")
+}
+
+model ScrapedData {
+  id            String   @id @default(uuid())
+  tenantId      String
+  url           String
+  emails        Json?
+  phones        Json?
+  socialLinks   Json?
+  textContent   String?  @db.Text
+  status        String   @default("PENDING")
+  createdAt     DateTime @default(now())
+  screenshotUrl String?
+  techStack     Json?
+  tenant        Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+}
+
+model EnrichedLead {
+  id          String      @id @default(uuid())
+  tenantId    String
+  mapLeadId   String?
+  name        String
+  email       String?
+  phone       String?
+  website     String?
+  socialLinks Json?
+  hasEmail    Boolean     @default(false)
+  hasPhone    Boolean     @default(false)
+  hasSocial   Boolean     @default(false)
+  status      String      @default("ENRICHED")
+  createdAt   DateTime    @default(now())
+  mapLead     MapLead?    @relation(fields: [mapLeadId], references: [id])
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+  leadScores  LeadScore[]
+
+  @@index([tenantId])
+  @@index([mapLeadId])
+}
+
+model LeadScore {
+  id                 String       @id @default(uuid())
+  tenantId           String
+  leadId             String
+  score              Int
+  reasons            Json?
+  createdAt          DateTime     @default(now())
+  gmbAudit           Json?
+  suggestedFirstHook String?      @db.Text
+  lead               EnrichedLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  tenant             Tenant       @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([leadId])
+}
+
+model RagSource {
+  id          String     @id @default(uuid())
+  tenantId    String
+  url         String?
+  status      String     @default("queued")
+  totalChunks Int        @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  title       String?
+  type        String     @default("URL")
+  productId   String?
+  chunks      RagChunk[]
+  product     Product?   @relation(fields: [productId], references: [id])
+  tenant      Tenant     @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([productId])
+}
+
+model RagChunk {
+  id        String    @id @default(uuid())
+  sourceId  String
+  content   String    @db.Text
+  embedding Json?
+  index     Int
+  source    RagSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId])
 }

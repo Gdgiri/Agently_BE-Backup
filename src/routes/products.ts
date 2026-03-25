@@ -1,6 +1,6 @@
 
 import { Router } from 'express';
-import { getProducts, getProductById, createProduct, updateProduct, deleteProduct, syncCatalogue } from '../controllers/productController';
+import { getProducts, getProductById, createProduct, updateProduct, deleteProduct, syncCatalogue, addKnowledge } from '../controllers/productController';
 import { resolveTenant } from '../middlewares/tenantResolver';
 
 const router = Router();
@@ -14,5 +14,6 @@ router.post('/', createProduct);
 router.put('/:id', updateProduct);
 router.delete('/:id', deleteProduct);
 router.post('/sync-meta', syncCatalogue);
+router.post('/:id/knowledge', addKnowledge);
 
 export default router;
