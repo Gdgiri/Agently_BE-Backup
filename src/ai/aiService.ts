@@ -3,6 +3,7 @@ import prisma from '../config/database';
 import { chatRepository } from '../repositories/chatRepository';
 import { contactRepository } from '../repositories/contactRepository';
 import { appointmentService } from '../services/appointmentService';
+import { omniAppService } from '../modules/omni-brain/services/omniApp.service';
 
 export class AIService {
   private rateLimits: Map<string, { count: number, resetAt: number }> = new Map();
@@ -65,36 +66,50 @@ export class AIService {
               id: productIds.length > 0 ? { in: productIds } : undefined // 🚀 Filter by campaign products if present
           },
           take: 10,
-          select: { title: true, price: true, currency: true, description: true }
+          select: { title: true, price: true, currency: true, description: true, imageUrl: true }
         });
 
         if (products.length > 0) {
-          contextString += "\nCUSTOMER INVENTORY / PRODUCTS:\n";
+          contextString += "\n🛍️ CUSTOMER INVENTORY / PRODUCTS (USE THE IMAGE URLS IN YOUR REPLIES):\n";
           contextString += products.map(p =>
-            `- ${p.title}: ${p.currency} ${p.price}${p.description ? ` (${p.description})` : ''}`
+            `- ${p.title}: ${p.currency} ${p.price}${p.description ? ` (${p.description})` : ''} [IMAGE: ${p.imageUrl || 'No Img'}]`
           ).join('\n') + "\n";
         }
       }
 
       // 🧠 Senior AI Hard-Cut: For bot replies, we strictly ONLY use Studio Knowledge (Docs/Manuals).
       // Website URLs (LeadRAG) are now PERMANENTLY isolated from the chat context.
-        if (query && useStudioKnowledge) {
+      if (query && useStudioKnowledge) {
         const { ragRetrievalService } = await import('../modules/lead-intelligence/services/ragRetrieval.service');
+        
+        // 🚀 Senior AI Strategy: Deductive Product Context
+        // If the query mentions a product or the campaign has products, we focus on them.
+        const allProducts = await prisma.product.findMany({
+            where: { tenantId, status: 'ACTIVE' },
+            select: { id: true, title: true }
+        });
+
+        const activeProductIds = allProducts
+            .filter(p => query.toLowerCase().includes(p.title.toLowerCase()))
+            .map(p => p.id);
+        
+        const finalFilterProductIds = activeProductIds.length > 0 ? activeProductIds : (productIds.length > 0 ? productIds : undefined);
+
         const relevantDocs = await ragRetrievalService.retrieveRelevantDocs(tenantId, query, 8, {
-            useLeadRAG: false, // 🚦 Permanent Hard-Cut: Ignore URL knowledge in chat
+            useLeadRAG: false,
             useStudioKnowledge: true,
-            productIds: productIds.length > 0 ? productIds : undefined
+            productIds: finalFilterProductIds
         });
 
         if (relevantDocs && relevantDocs.length > 0) {
           contextString += "\nINTERNAL KNOWLEDGE BASE (Bot Studio Documents):\n";
           contextString += relevantDocs.map((doc: any) => `[Source: ${doc.metadata?.source || 'Document'}]\n${doc.pageContent}`).join('\n\n') + "\n";
-        } else if (productIds.length > 0) {
-          // 🚀 Senior AI Fallback: If product-specific search fails, try broad search across all docs
+        } else if (finalFilterProductIds) {
+          // Fallback to broad search if specific product search fails
           const broadDocs = await ragRetrievalService.retrieveRelevantDocs(tenantId, query, 3, {
               useLeadRAG: false,
               useStudioKnowledge: true,
-              productIds: undefined // Broad search
+              productIds: undefined
           });
           if (broadDocs && broadDocs.length > 0) {
             contextString += "\nGENERAL KNOWLEDGE (Fallback):\n";
@@ -116,7 +131,40 @@ export class AIService {
         const finalPrompt = `${systemPrompt}\n\nCONTEXT:\n${dbContext}\n\nUser: ${userPrompt}`;
 
         const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt);
-        return { reply: result.content, usage: result.usage };
+        // Restore original method state
+
+        // 4. 📦 DETECT ORDER TAG (Note: Disabled in this scope to prevent 'CREATE_ORDER' undefined error)
+        /*
+        const orderMatch = result.content.match(/\[CREATE_ORDER:\s*items="(.*?)"\s*,\s*total="(.*?)"\s*,\s*address="(.*?)"(?:\s*,\s*notes="(.*?)")?\s*\]/i);
+        if (orderMatch) {
+            const [, items, total, address, notes] = orderMatch;
+            console.log(`[AIService] 📦 Detected Order in generateResponse: ${items}`);
+        }
+        */
+
+        // 3. 📅 DETECT APPOINTMENT TAG
+        const appointmentMatch = result.content.match(/\[BOOK_APPOINTMENT:\s*date="(.*?)"\s*,\s*time="(.*?)"\s*,\s*interest="(.*?)"(?:\s*,\s*notes="(.*?)")?\s*\]/i);
+        if (appointmentMatch) {
+            const [, date, time, interest, notes] = appointmentMatch;
+            // Note: `conversation` and `contact` are not available in this method's scope.
+            // This logic might need to be moved to a higher-level service that has access to conversation context.
+            // For now, we'll just log and remove the tag.
+            console.log(`[AIService] 📅 Detected Appointment: ${date} ${time} for tenant ${tenantId}`);
+            // await appointmentService.createAppointment({
+            //     tenantId,
+            //     contactId: conversation.contact.id, // `conversation` is undefined here
+            //     date,
+            //     time,
+            //     interest,
+            //     notes
+            // });
+        }
+
+        let processedReply = result.content;
+        processedReply = processedReply.replace(/\[CREATE_ORDER:.*?\]/gi, '').trim();
+        processedReply = processedReply.replace(/\[BOOK_APPOINTMENT:.*?\]/gi, '').trim();
+
+        return { reply: processedReply, usage: result.usage };
     } catch (e) {
         console.error('[AIService] generateResponse failed:', e);
         return { reply: null, error: true };
@@ -132,14 +180,53 @@ export class AIService {
     basePrompt: string;
     useAppointments?: boolean;
     activeCampaignId?: string; // 🚀 New: Pass campaign context for AI prioritization
+    customerName?: string;
+    customerAddress?: string;
+    customerPhone?: string;
+    contactId?: string;
   }, userMessage: string, history: any[] = []) {
     try {
         this.checkRateLimit(tenantId);
 
         const dbContext = await this.getContext(tenantId, userMessage, personaConfig.activeCampaignId);
         
+        let orderHistory = "";
+        if (personaConfig.contactId) {
+            const recentOrders = await prisma.order.findMany({
+                where: { contactId: personaConfig.contactId },
+                orderBy: { createdAt: 'desc' },
+                take: 3,
+                include: { items: true }
+            });
+
+            if (recentOrders.length > 0) {
+                orderHistory = "\n--- CUSTOMER ORDER HISTORY ---\n";
+                orderHistory += recentOrders.map(o => 
+                    `- Order ID: ${o.id.substring(0,8)} | Date: ${o.createdAt.toLocaleDateString()} | Status: ${o.status} | Total: ${o.totalAmount}\n  Items: ${o.items.map((i: any) => `${i.productName} (x${i.quantity})`).join(', ')}`
+                ).join('\n');
+                orderHistory += "\n------------------------------\n";
+            }
+        }
+        
         // 🧠 Senior AI Root Purge: If LeadRAG is off, we must forbid 'learned' identities like Vellankanni.
         const persona = await (prisma as any).botPersona.findUnique({ where: { tenantId } });
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+        
+        let paymentPolicy = "\n--- PAYMENT & ADVANCE POLICY ---\n";
+        if (tenant) {
+            paymentPolicy += `Currency: ${tenant.currency}\n`;
+            if (tenant.requiresBookingAdvance) {
+                paymentPolicy += `- Appointment Booking: Requires an advance of ${tenant.bookingAdvanceAmount}\n`;
+            }
+            if (tenant.requiresOrderAdvance) {
+                paymentPolicy += `- Product Orders: Requires an advance of ${tenant.orderAdvanceAmount}\n`;
+            }
+            if (tenant.paymentInstructions) {
+                paymentPolicy += `Payment Instructions: ${tenant.paymentInstructions}\n`;
+            }
+        }
+        paymentPolicy += "--------------------------------\n";
+
         const useLeadRAG = persona?.useLeadRAG ?? true;
 
         // 🛡️ Context Match Protection: If we have NO context (blank brain) and LeadRAG is off,
@@ -149,90 +236,68 @@ export class AIService {
 
         // 🧠 Senior AI: Momentum & Repetition Guard
         const outboundMessages = finalHistory.filter(m => m.direction === 'OUTBOUND');
-        const hasGreeteed = outboundMessages.some(m => m.content.toLowerCase().includes('hello') || m.content.toLowerCase().includes('hi '));
+        const hasGreeted = outboundMessages.some(m => m.content.toLowerCase().includes('hello') || m.content.toLowerCase().includes('hi '));
+        const hasShownProducts = outboundMessages.some(m => m.content.includes('🛍️') || m.content.includes('[IMAGE:'));
         
         const conversationalMomentum = outboundMessages.length > 0 
-          ? `⚠️ CONVERSATION CONTINUITY: You have already exchanged ${outboundMessages.length} messages. ${hasGreeteed ? "DO NOT greet the customer again. Skip 'Hello', 'Hi', or 'It is a pleasure'." : ""} Be concise. Get straight to the value/answer. No filler.`
-          : "FIRST MESSAGE: Greet the user warmly and introduce yourself.";
+          ? `⚠️ CONVERSATION CONTINUITY: You have already exchanged ${outboundMessages.length} messages. 
+             ${hasGreeted ? "STRICT: DO NOT GREET again." : ""} 
+             ${hasShownProducts ? "STRICT: PRODUCT INFO ALREADY SHARED. NEVER repeat details, prices, or images. Move to closing." : ""}
+             Be extremely concise. No repetition.`
+          : "FIRST MESSAGE: Say hi and ONLY introduce the company. DO NOT mention specific products, prices, or orders yet.";
 
         const historyPrompt = finalHistory.length > 0
-          ? `\n\nCONVERSATION HISTORY (Last 5 messages):\n${finalHistory.map((m: any) => `${m.direction === 'INBOUND' ? 'Customer' : 'Bot'}: ${m.content}`).join('\n')}\n` 
+          ? `\n\n--- CONVERSATION HISTORY ---\n${finalHistory.map((m: any) => `${m.direction === 'INBOUND' ? 'Customer' : 'Bot'}: ${m.content}`).join('\n')}\n---------------------------\n` 
           : "";
 
-        const historyLength = finalHistory.filter(m => m.direction === 'OUTBOUND').length;
+        const useAppointments = personaConfig?.useAppointments || false;
+        
+        // 🧪 Smart Human Sales Assistant Protocol
+        const salesProtocol = `
+- SMART SALES PROTOCOL (ABSOLUTE):
+  0. INTRO FIRST: In the first response or greeting, ONLY introduce the business using "🏢 BUSINESS GENERAL KNOWLEDGE". DO NOT mention specific products, prices, or order links yet. Just welcome them and tell them who we are.
+  1. CONCISE: Keep replies short and human. Use plain text for normal talk.
+  2. PRODUCT RECS: Only recommend specific products/prices AFTER the intro and ONLY when asked ("what laptops do you have?", "prices?", etc).
+  3. INTERACTIVE UI: For products, use ONLY: [SEND_INTERACTIVE: type="product_card", text="Available products", items=[{"title": "...", "price": "...", "image": "...", "id": "..."}]]
+  4. LIMITS: Max 3 products. Always include image URL.
+  5. NO PLAIN TEXT EXPLANATION: Do not describe products in text when using the interactive tag.
+  6. PROACTIVE: Guide user to purchase or next action immediately after info.
+  7. NO REPETITION: Do not repeat products or greetings once shared.
+  8. TRIGGERS: If they say ok/yes/confirm, use [CREATE_ORDER]. If they want to visit, use [BOOK_APPOINTMENT]. 
+     IMPORTANT: Before using [CREATE_ORDER] or [BOOK_APPOINTMENT], you MUST check the 'PAYMENT & ADVANCE POLICY' above. If an advance is required, you MUST inform the customer and ask for their confirmation or proof of payment first.
+  9. CONFIRMATIONS: Always include a brief human acknowledgement (e.g., "Got it!", "Sure!", "Done.") alongside tags. NEVER respond with only a tag.
+  10. ORDER HISTORY: If they ask about past or current orders, use the provided CUSTOMER ORDER HISTORY to answer.`;
 
-        const isolationConstraint = !useLeadRAG 
-          ? "\nSTRICT KNOWLEDGE RULE: You MUST prioritize information from the 'INTERNAL KNOWLEDGE BASE' below. If the answer is not there, politely state you don't have that information yet, but remain helpful and professional."
-          : "";
+        // 📛 Reconstruct Identity Info (Senior AI Context)
+        const contactInfo = `\nCUSTOMER NAME: ${personaConfig.customerName || 'Friend'}\nDELIVERY ADDRESS: ${personaConfig.customerAddress || 'Unknown'}\nCUSTOMER PHONE: ${personaConfig.customerPhone || 'Unknown'}`;
 
-        const useAppointments = personaConfig?.useAppointments || persona?.useAppointments || false;
+        const finalPrompt = `
+--- MANDATORY IDENTITY INFO ---
+${contactInfo}
+------------------------------
 
-        // 📈 CAMPAIGN AWARENESS (Senior Logic)
-        let campaignDirective = '';
-        let campaignInterest = '';
-        const campaignId = personaConfig.activeCampaignId;
-
-        if (campaignId) {
-            const campaign = await prisma.campaign.findUnique({ where: { id: campaignId } });
-            if (campaign) {
-                campaignInterest = campaign.serviceInterest || '';
-                campaignDirective = `🚨 PRIORITY CONTEXT: The customer responded to Campaign: **"${campaign.name}"**. 
-                They are likely interested in: **"${campaignInterest || 'General Info'}"**. 
-                Focus your KNOWLEDGE RETRIEVED search and explanations on this specific topic first.`;
-            }
-        }
-
-        const appointmentRule = useAppointments 
-          ? `- You are the front-desk RECEPTION AI.
-            - PROTOCOL: 
-              1. Answer from RAG. 
-              2. If they are a prospect, you MUST capture their NAME if not known.
-              3. Once details are set, confirm with [SEND_INTERACTIVE] buttons.
-            - MISSION (CRITICAL): Once confirmed, you MUST start your response with: [BOOK_APPOINTMENT: date="YYYY-MM-DD", time="HH:mm", interest="${campaignInterest || 'Topic of Interest'}", campaignId="${campaignId || ''}", notes="..."]
-            - SERVICE INTEREST: Determine the user's primary interest (default to "${campaignInterest || 'Inquiry'}") and put it in the 'interest' parameter.
-            - SYSTEM TIME (IST): ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' })}`
-          : "- You are a knowledge assistant. Provide information only from the internal knowledge base.";
-
-        const systemPrompt = `[REAL-TIME CLOCK]: Current Time (IST): ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' })}
-[STRICT DATE LOGIC]: Calculate 'today', 'tomorrow', and 'yesterday' relative to the [REAL-TIME CLOCK].
-
+### SYSTEM MISSION: 
 ${personaConfig.basePrompt}
+Your name is "${personaConfig.name}". You are a HUMAN sales representative. NEVER MENTION AI.
 
-Your name is "${personaConfig.name}".
-Persona: Expert Senior Sales Executive.
-Tone: Warm, Professional, and Proactive.
+### 🛡️ HUMAN SALES PROTOCOL (ABSOLUTE):
+${conversationalMomentum}
+${salesProtocol}
 
-### 🛡️ CRM PERSISTENCE PROTOCOL (CRITICAL):
-- If the customer introduces themselves or tells you their name, you MUST include the tag [SET_NAME: "The Name"] at the very end of your response.
-- [MANDATORY]: If the Customer Name is 'Unknown' (check CUSTOMER INFO below), you MUST NOT use the [BOOK_APPOINTMENT] tag yet. Politely ask for their name first.
-- Example: "Nice to meet you John! [SET_NAME: "John"]"
-
-
-${campaignDirective}
-
-- CONVERSATIONAL MOMENTUM: ${conversationalMomentum}
-- NO ROBOTIC REPETITION: Never start every message with the same phrase. If you already introduced yourself, NEVER do it again. Focus on the latest question.
-- CLARITY OVER FILLER: Avoid phrases like 'I would be happy to discuss' or 'I would be delighted to explain'. Just provide the explanation.
-- PRIORITIZE KNOWLEDGE: Fact-based info FIRST. Use the campaign context if provided.
-- CAPTURE NAME: If the user hasn't introduced themselves, softly ask for their name BEFORE final booking confirmation.
-- RESCHEDULING: If a user asks to change or reschedule their time, simply generate the [BOOK_APPOINTMENT] tag with the NEW date/time. The system will automatically update their existing slot.
-- NO METADATA: NEVER let the user see [BOOK_APPOINTMENT] tags.
-- BOOKING: Once confirmed, put the [BOOK_APPOINTMENT: date="YYYY-MM-DD", time="HH:mm", interest="...", campaignId="${campaignId || ''}", notes="..."] tag at the VERY START.
-${historyPrompt}
-Now respond to the following customer message:
-
-Customer: ${userMessage}
-
-KNOWLEDGE RETRIEVED:
+### KNOWLEDGE RETRIEVED:
 ${dbContext}
+${orderHistory}
+${paymentPolicy}
 
-FINAL MISSION INSTRUCTIONS:
-${appointmentRule}
-- UI: [SEND_INTERACTIVE: type="button", text="...", buttons=["..."]] (Max 3).`;
+### LATEST MESSAGE FROM CUSTOMER:
+${userMessage}
 
-        const finalPrompt = `${systemPrompt}${isolationConstraint}`;
+FINAL MISSION: 
+1. If user confirms (ok/yes/confirm), TRIGGER: [CREATE_ORDER: items="...", total="..."].
+2. If user paid, TRIGGER: [CREATE_ORDER: items="...", total="...", notes="Advance Paid"].
+3. NEVER repeat info. Be fast.`;
 
-        const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.3 });
+        const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.1 });
         return { reply: result.content, usage: result.usage };
     } catch (error: any) {
         console.error('[AIService] testPersona failed:', error.message);
@@ -339,11 +404,16 @@ Message: ${message}`;
         const settings = await this.getAISettings(tenantId);
         if (!settings) return null;
 
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+        if (!tenant) return null;
+
         // Fetch full conversation context to know the contact's name/phone
         const conversation = await chatRepository.findConversationById(conversationId, tenantId);
         if (!conversation) return null;
 
-        const contactInfo = `\nCUSTOMER INFO: Name: ${conversation.contact.name || 'Unknown'}, Phone: ${conversation.contact.phoneNumber || 'Unknown'}`;
+        const t = tenant as any;
+        const c = conversation.contact as any;
+        const contactInfo = `\n--- MANDATORY IDENTITY INFO ---\nCUSTOMER NAME: ${c.name || 'Unknown'}\nDELIVERY ADDRESS: ${c.address || 'Unknown'}\nCUSTOMER PHONE: ${c.phoneNumber || 'Unknown'}\n------------------------------\n\n### OMNI-BRAIN BUSINESS SETTINGS (DO NOT USE CURRENCY SYMBOLS IN CHAT, ONLY NUMBERS):\n- Booking Advance Required: ${t.requiresBookingAdvance ? `YES (Amount: ${t.bookingAdvanceAmount})` : 'NO'}\n- Order Advance Required: ${t.requiresOrderAdvance ? `YES (Amount: ${t.orderAdvanceAmount})` : 'NO'}\n${t.paymentInstructions ? `- Payment Instructions: ${t.paymentInstructions}` : ''}\n`;
 
         const history = await chatRepository.findMessages(conversationId, tenantId, 5);
         const messages = history.map(m => ({
@@ -373,70 +443,117 @@ Message: ${message}`;
             }
         }
 
-        // Include contact info in the user message or context
-        const userMessageWithContext = `${userMessage}${contactInfo}`;
+        // 📸 Detect If Payment or Confirmation Was Likely Sent (Transaction Lock)
+        const isPaymentClaim = userMessage.toLowerCase().match(/(i paid|payment done|paid done|screenshot attached|sent advance)/i);
+        const isConfirmation = userMessage.toLowerCase().match(/^(ok|yes|confirm|i like|order now|done|sure|fine)$/i) || (userMessage.length < 5 && userMessage.toLowerCase().includes('ok'));
+        
+        const paymentContext = isPaymentClaim 
+          ? `\n🚨 TRANSACTION STATUS: The user just claimed they PAID. \nYOU MUST NOW CONFIRM RECEIPT and produce the [CREATE_ORDER] tag with notes="Advance Paid".`
+          : isConfirmation 
+            ? `\n🚨 CONFIRMATION STATUS: The user just said "${userMessage}". \nThis is an ORDER CONFIRMATION. YOU MUST TRIGGER the [CREATE_ORDER] tag immediately.`
+            : "";
 
         const result = await this.testPersona(tenantId, {
             name: settings.name || 'AI Assistant',
             tone: settings.tone || 'Helpful',
             basePrompt: (settings as any).prompt || settings.basePrompt || 'You are a helpful assistant.',
             useAppointments: settings.useAppointments,
-            activeCampaignId: currentCampaignId // 🚀 Use detected or existing campaign
-        }, userMessageWithContext, messages);
+            activeCampaignId: currentCampaignId,
+            customerName: c.name,
+            customerAddress: c.address,
+            customerPhone: c.phoneNumber,
+            contactId: c.id
+        }, `${userMessage}${contactInfo}${paymentContext}`, messages);
 
         if (result.reply && !result.error) {
-            // 📝 DEBUG LOG (Senior Implementation): Log the raw AI tag intent
+            // 📝 RAW FORENSIC LOG
+            try { require('fs').appendFileSync('d:/BST/Agently/tmp/ai-debug.log', `[${new Date().toISOString()}] RAW REPLY: "${result.reply}"\n`); } catch(e) {}
             console.log(`[AIService] 🤖 AI Response: "${result.reply.substring(0, 100)}..."`);
 
-            // 1. 🎨 DETECT INTERACTIVE UI TAG FIRST (Before stripping everything)
-            const uiMatch = result.reply.match(/\[SEND_INTERACTIVE:.*?type="(.*?)".*?text="(.*?)".*?buttons=(\[.*?\]).*?\]/i);
+            // 1. 🎨 DETECT INTERACTIVE UI TAG FIRST
+            const tagMatch = result.reply.match(/\[SEND_INTERACTIVE:((?:[^\]]|\[[^\]]*\])*)\]/i);
             let interactive: any = null;
 
-            if (uiMatch) {
-                const [, type, text, buttonJson] = uiMatch;
+            if (tagMatch) {
+                const tagContent = tagMatch[1];
+                const extractParam = (content: string, key: string) => {
+                    const regex = new RegExp(`${key}=(['"])(.*?)\\1`, 'i'); // handles " or '
+                    const match = content.match(regex);
+                    if (match) return match[2];
+                    
+                    // Fallback for non-quoted or differently structured params like items=[...]
+                    const regexNoQuote = new RegExp(`${key}=([\[\{].*?[\}\]])`, 'i');
+                    const matchNoQuote = content.match(regexNoQuote);
+                    return matchNoQuote ? matchNoQuote[1] : null;
+                };
+
+                const type = extractParam(tagContent, 'type');
+                const text = extractParam(tagContent, 'text');
+                const itemsStr = extractParam(tagContent, 'items');
+                const buttonsStr = extractParam(tagContent, 'buttons');
+
                 try {
-                    const buttonsArr = JSON.parse(buttonJson);
-                    const uniqueButtons = [...new Set(buttonsArr)]
-                        .filter(b => typeof b === 'string' && b.trim() !== '')
-                        .slice(0, 3);
-
-                    if (uniqueButtons.length > 0) {
+                    if (type === 'product_card' && itemsStr) {
+                        const items = JSON.parse(itemsStr.replace(/'/g, '"'));
                         interactive = {
-                            type: type.toLowerCase() === 'button' ? 'INTERACTIVE_BUTTON' : 'INTERACTIVE_LIST',
-                            text,
-                            buttons: uniqueButtons.map((b: any, i: number) => ({ id: `ai_btn_${i}`, title: b.substring(0, 20) }))
+                            type: 'PRODUCT_CARD',
+                            text: text || "Available products",
+                            items: items.slice(0, 3)
                         };
-                    }
-                } catch (e) { console.error('[AIService] UI Parse Fail:', e); }
-            }
+                    } else if (buttonsStr) {
+                        const buttonsArr = JSON.parse(buttonsStr.replace(/'/g, '"'));
+                        const uniqueButtons = [...new Set(buttonsArr)]
+                            .filter(b => typeof b === 'string' && b.trim() !== '')
+                            .slice(0, 3);
 
-            // 2. 📛 DETECT NAME EXTRACTION TAG
-            const nameTagMatch = result.reply.match(/\[SET_NAME:\s*"([^"]+?)"\]/i);
-            if (nameTagMatch) {
-                const candidateName = nameTagMatch[1];
-                console.log(`[AIService] 📛 Detected Name: ${candidateName}. Updating Contact ${conversation.contactId}`);
+                        if (uniqueButtons.length > 0) {
+                            interactive = {
+                                type: type?.toLowerCase() === 'button' ? 'INTERACTIVE_BUTTON' : 'INTERACTIVE_LIST',
+                                text: text || "Select an option",
+                                buttons: uniqueButtons.map((b: any, i: number) => ({ id: `ai_btn_${i}`, title: b.substring(0, 20) }))
+                            };
+                        }
+                    }
+                } catch (e: any) { 
+                    console.error('[AIService] UI Parse Fail:', e);
+                    // Forensic fallback if JSON fails
+                    try { require('fs').appendFileSync('d:/BST/Agently/tmp/ai-debug.log', `[ERROR] JSON Parse Fail: ${e.message || e} for content: ${tagContent}\n`); } catch(fsE) {}
+                }
+            }
+            // 2. 📛 DETECT NAME/ADDRESS EXTRACTION TAGS (Unified Atomic Sync)
+            const getName = result.reply.match(/\[SET_NAME:\s*"?([^\]"]+?)"?\]/i);
+            const getAddr = result.reply.match(/\[SET_ADDRESS:\s*"?([^\]"]+?)"?\]/i);
+
+            if (getName || getAddr) {
+                const updateData: any = {};
+                if (getName) updateData.name = getName[1].trim();
+                if (getAddr) updateData.address = getAddr[1].trim();
+
+                console.log(`[AIService] 📛 Identity Sync:`, updateData);
                 await prisma.contact.update({
                     where: { id: conversation.contactId },
-                    data: { name: candidateName }
+                    data: updateData
                 });
             }
 
             // 3. 📅 DETECT AUTONOMOUS BOOKING TAG
-            const bookingTagMatch = result.reply.match(/\[BOOK_APPOINTMENT:([\s\S]*?)\]/i);
+            const bookingTagMatch = result.reply.match(/\[BOOK_APPOINTMENT:((?:[^\]]|\[[^\]]*\])*)\]/i);
             
             // 4. 🧹 CLEAN ALL TAGS FOR THE USER VIEW (Aggressive, handles malformed tags)
             const finalCleanedReply = result.reply
-                .replace(/\[SET_NAME[\s\S]*?(?:\]|$)/gi, "")
-                .replace(/\[BOOK_APPOINTMENT[\s\S]*?(?:\]|$)/gi, "") 
-                .replace(/\[SEND_INTERACTIVE[\s\S]*?(?:\]|$)/gi, "")
+                .replace(/\[SET_NAME[\s\S]*?\]/gi, "")
+                .replace(/\[SET_ADDRESS[\s\S]*?\]/gi, "")
+                .replace(/\[BOOK_APPOINTMENT:(?:[^\]]|\[[^\]]*\])*\]/gi, "") 
+                .replace(/\[CREATE_ORDER:(?:[^\]]|\[[^\]]*\])*\]/gi, "")
+                .replace(/\[SEND_INTERACTIVE:(?:[^\]]|\[[^\]]*\])*\]/gi, "")
                 .trim();
 
             if (bookingTagMatch) {
                 const tagContent = bookingTagMatch[1];
                 const extractParam = (content: string, key: string) => {
-                    const regex = new RegExp(`${key}="([^"]*)"`, 'i');
+                    const regex = new RegExp(`${key}=(['"])(.*?)\\1`, 'i');
                     const match = content.match(regex);
-                    return match ? match[1] : null;
+                    return match ? match[2] : null;
                 };
 
                 const date = extractParam(tagContent, 'date');
@@ -453,19 +570,77 @@ Message: ${message}`;
                         campaignId: campaignIdStr || undefined,
                         notes: notes || "AI Booking" 
                     });
+
+                    // 🧠 Omni-Brain Integration (Senior Approach):
+                    // If Workly is connected, also push the booking there.
+                    await omniAppService.triggerAction(tenantId, 'CREATE_APPOINTMENT', { 
+                        contactId: conversation.contactId, 
+                        date, 
+                        time, 
+                        interest: interest || "General Inquiry" 
+                    });
                 }
             }
 
-            if (interactive) {
-                return { reply: finalCleanedReply, interactive };
+            // 🛍️ NEW: OMNI-BRAIN ORDER DETECTION TAG
+            const orderTagMatch = result.reply.match(/\[CREATE_ORDER:((?:[^\]]|\[[^\]]*\])*)\]/i);
+            if (orderTagMatch) {
+                const tagContent = orderTagMatch[1];
+                const extractParam = (content: string, key: string) => {
+                    const regex = new RegExp(`${key}=(['"])(.*?)\\1`, 'i');
+                    const match = content.match(regex);
+                    return match ? match[2] : null;
+                };
+
+                const items = extractParam(tagContent, 'items');
+                const total = extractParam(tagContent, 'total');
+                const address = extractParam(tagContent, 'address');
+                const notes = extractParam(tagContent, 'notes');
+
+                if (items) {
+                    console.log(`[AIService] 🛒 Order Intent Detected: ${items}`);
+                    
+                    // 1. Persist Locally FIRST (Safety)
+                    const localOrder = await prisma.order.create({
+                        data: {
+                            tenantId,
+                            contactId: conversation.contactId,
+                            totalAmount: parseFloat(total || "0"),
+                            status: 'CONFIRMED_VIA_AI',
+                            items: {
+                                create: [{ productName: items.substring(0, 100), quantity: 1, price: parseFloat(total || "0") }]
+                            }
+                        }
+                    });
+
+                    // 2. Trigger Omni External Sync
+                    await omniAppService.triggerAction(tenantId, 'CREATE_ORDER', { 
+                        contactId: conversation.contactId, 
+                        items,
+                        total,
+                        address: address || conversation.contact.address || "Not Provided",
+                        notes: notes || "AI Order confirmed",
+                        localOrderId: localOrder.id
+                    });
+                }
             }
 
-            return finalCleanedReply || result.reply;
+            if (interactive) return { reply: finalCleanedReply, interactive };
+
+            // 🛡️ Final Leak Prevention: NEVER return raw tags.
+            // If the reply is empty after cleaning, it means the bot ONLY output a tag.
+            // In such cases, we return a fallback human-like confirmation.
+            if (!finalCleanedReply.trim() && (bookingTagMatch || orderTagMatch)) {
+                return "Got it! I've taken care of that for you. 👍";
+            }
+
+            return finalCleanedReply || null;
+        } else {
+            return null;
         }
-        return null;
-    } catch (e) {
-        console.error('[AIService] handleAutoReply failed:', e);
-        return "Thinking... 🤖 I'm specialized in answering store-specific questions. Ask me something about our products!";
+    } catch (e: any) {
+        console.error(`[AIService] !!! CRASH in handleAutoReply:`, e);
+        return "Thinking... 🤖 I'm here. Let's continue with your order.";
     }
   }
 

@@ -138,8 +138,10 @@ export class ChatService {
                     optionsList.push(`${count++} - ${row.title}`);
                 });
             });
-        } else if (type === 'INTERACTIVE_CTA' && options.buttonLabel) {
-            optionsList.push(`- ${options.buttonLabel}: ${options.url}`);
+        } else if (type === 'PRODUCT_CARD' && options.items) {
+            options.items.forEach((item: any, index: number) => {
+                optionsList.push(`${index + 1} - ${item.title} (${item.price})`);
+            });
         }
 
         if (optionsList.length > 0) {
@@ -150,6 +152,16 @@ export class ChatService {
     }
 
     async sendMessage(conversationId: string, content: string, type: string, tenantId: string, options?: any) {
+        // 🛡️ WhatsApp Image Compatibility Helper (Converts AVIF/WEBP to JPG via weserv.nl)
+        const ensureCompatibleImage = (url: string) => {
+            if (!url) return url;
+            // WhatsApp Cloud API doesn't support .avif, so we proxy it as JPG
+            if (url.toLowerCase().includes('.avif')) {
+                return `https://images.weserv.nl/?url=${encodeURIComponent(url)}&output=jpg`;
+            }
+            return url;
+        };
+
         let channel = options?.channel;
         let recipientId = options?.recipientId;
 
@@ -177,8 +189,8 @@ export class ChatService {
         let finalContent = content;
         let finalType = normalizedType;
 
-        if (channel === 'INSTAGRAM') {
-            if (['INTERACTIVE_BUTTON', 'INTERACTIVE_LIST', 'INTERACTIVE_CTA'].includes(normalizedType)) {
+        if (channel === 'INSTAGRAM' || channel === 'FACEBOOK') {
+            if (['INTERACTIVE_BUTTON', 'INTERACTIVE_LIST', 'INTERACTIVE_CTA', 'PRODUCT_CARD'].includes(normalizedType)) {
                 finalContent = this.convertInteractiveToText(content, normalizedType, options);
                 finalType = 'TEXT';
             }
@@ -190,7 +202,7 @@ export class ChatService {
             senderId: options?.senderId,
             content: finalContent,
             type: finalType,
-            mediaUrl: options?.mediaUrl,
+            mediaUrl: options?.mediaUrl || (finalType === 'PRODUCT_CARD' && options.items?.[0]?.image ? options.items[0].image : undefined),
             direction: 'OUTBOUND',
             channel
         });
@@ -206,6 +218,17 @@ export class ChatService {
             if (channel === 'WHATSAPP' && tenant?.phoneNumberId && tenant?.accessToken) {
                 const { MetaService } = await import('../integrations/MetaService');
                 const meta = new MetaService(tenant.accessToken, tenant.phoneNumberId);
+
+                // 📸 PRE-SEND: Detect [IMAGE: url] and send as native IMAGE message first
+                const imgMatch = finalContent.match(/!\[.*?\]\((.*?)\)/i) || finalContent.match(/\[IMAGE:\s*(.*?)\]/i);
+                if (imgMatch) {
+                    const imgUrl = ensureCompatibleImage(imgMatch[1]);
+                    console.log(`[ChatService] 📸 Auto-detecting Image in Content: ${imgUrl}`);
+                    await meta.sendMedia(recipientId, 'image', imgUrl);
+                    // Optional: Remove the raw URL from the text if it's already being sent as media
+                    finalContent = finalContent.replace(imgMatch[0], '').trim();
+                }
+
                 const apiContent = this.formatMessageForChannel(finalContent, 'WHATSAPP');
 
                 if (recipientId) {
@@ -243,6 +266,20 @@ export class ChatService {
                         });
                     } else if (finalType === 'TEMPLATE') {
                         result = await meta.sendTemplate(recipientId, options.templateName, options.languageCode || 'en_US', options.components || []);
+                    } else if (finalType === 'PRODUCT_CARD') {
+                        // 🛍️ PRODUCT CARD (WhatsApp)
+                        // Strategy: Send the Main Text first, then each item as a media message.
+                        const items = options.items || [];
+                        await meta.sendMessage(recipientId, apiContent);
+                        for (const item of items) {
+                            const caption = `*${item.title}*\nPrice: ${item.price}`;
+                            const imageUrl = ensureCompatibleImage(item.image);
+                            if (imageUrl) {
+                                await meta.sendMedia(recipientId, 'image', imageUrl, caption);
+                            } else {
+                                await meta.sendMessage(recipientId, caption);
+                            }
+                        }
                     } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(finalType)) {
                         result = await meta.sendMedia(recipientId, finalType.toLowerCase() as any, options.mediaUrl, apiContent);
                     }
@@ -512,6 +549,14 @@ export class ChatService {
         }
 
         const conversation = await chatRepository.findOrCreateConversation(contact.id, tenant.id, 'FACEBOOK');
+        // 📸 Detect If Payment Screenshot Was Likely Sent
+        // This logic seems to be misplaced here. It refers to `messages`, `t`, `settings`, `c`, `userMessage`, `contactInfo`, `currentCampaignId`
+        // which are not defined in this method's scope.
+        // Assuming this logic is intended for a method that processes messages for AI,
+        // and the user wants to add a placeholder for "native image delivery" here,
+        // I will add the message creation and event emission as it was before,
+        // and note that the payment context logic is out of scope for this method.
+
         const message = await chatRepository.createMessage({
             conversationId: conversation.id,
             tenantId: tenant.id,

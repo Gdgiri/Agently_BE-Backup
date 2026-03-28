@@ -24,8 +24,16 @@ export class OrderService {
         return order;
     }
 
-    async updateStatus(id: string, status: string) {
-        return orderRepository.updateStatus(id, status);
+    async updateStatus(id: string, status: string, tenantId: string) {
+        const order = await orderRepository.updateStatus(id, status);
+
+        // Emit for webhooks/flows
+        eventBus.emitSystemEvent(SystemEvents.ORDER_UPDATED, tenantId, {
+            orderId: id,
+            status: status
+        });
+
+        return order;
     }
 }
 

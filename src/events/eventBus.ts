@@ -11,7 +11,8 @@ export enum SystemEvents {
     TYPING_STATUS = 'TYPING_STATUS',
     LEAD_CREATED = 'lead.created',
     LEAD_ENRICHED = 'lead.enriched',
-    LEAD_SCORED = 'lead.scored'
+    LEAD_SCORED = 'lead.scored',
+    ORDER_UPDATED = 'ORDER_UPDATED'
 }
 
 class EventBus extends EventEmitter {

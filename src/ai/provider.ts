@@ -203,6 +203,8 @@ export class OpenAIProvider implements AIProvider {
             const content = response.choices[0]?.message?.content || '';
             const usage = response.usage;
 
+            try { require('fs').appendFileSync('d:/BST/Agently/tmp/ai-debug.log', `\n[${new Date().toISOString()}] OAI_RAW: "${content}"\n`); } catch(e) {}
+
             return {
                 content,
                 usage: {

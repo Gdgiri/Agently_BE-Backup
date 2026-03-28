@@ -23,6 +23,7 @@ import uploadRoutes from './upload';
 import staffRoutes from './staff';
 import leadIntelligenceRoutes from '../modules/lead-intelligence/routes/leadIntelligence.routes';
 import botStudioRoutes from '../modules/bot-studio/routes/botStudio.routes';
+import ragRoutes from '../modules/rag/routes/rag.routes';
 import { authenticate } from '../middlewares/auth';
 import { resolveTenant } from '../middlewares/tenantResolver';
 
@@ -58,5 +59,6 @@ router.use('/broadcast', broadcastRoutes);
 router.use('/staff', staffRoutes);
 router.use('/leads', leadIntelligenceRoutes);
 router.use('/bot-studio', botStudioRoutes);
+router.use('/rag', ragRoutes);
 
 export default router;

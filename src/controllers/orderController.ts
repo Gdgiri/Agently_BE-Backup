@@ -25,6 +25,17 @@ export class OrderController {
             res.status(201).json({ success: true, data: order });
         } catch (error) { next(error); }
     }
+
+    async updateStatus(req: TenantRequest, res: Response, next: NextFunction) {
+        try {
+            const { id } = req.params;
+            const { status } = req.body;
+            if (!status) return res.status(400).json({ error: 'Status is required' });
+
+            const order = await orderService.updateStatus(id, status, req.tenant!.id);
+            res.json({ success: true, data: order });
+        } catch (error) { next(error); }
+    }
 }
 
 export const orderController = new OrderController();

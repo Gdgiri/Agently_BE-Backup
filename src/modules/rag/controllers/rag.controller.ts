@@ -106,6 +106,32 @@ export class RagController {
     }
 
     /**
+     * PATCH /api/rag/sources/:id
+     */
+    async updateSource(req: Request, res: Response) {
+        const { id } = req.params;
+        const tenantId = (req as any).user.tenantId;
+        const { title, productId, status } = req.body;
+
+        const source = await prisma.ragSource.findFirst({ where: { id, tenantId } });
+        if (!source) return res.status(404).json({ status: 'error', message: 'Source not found' });
+
+        const updated = await prisma.ragSource.update({
+            where: { id },
+            data: {
+                title: title !== undefined ? title : source.title,
+                productId: productId !== undefined ? productId : source.productId,
+                status: status !== undefined ? status : source.status
+            }
+        });
+
+        return res.status(200).json({
+            status: 'success',
+            data: updated
+        });
+    }
+
+    /**
      * POST /api/rag/query
      */
     async query(req: Request, res: Response) {

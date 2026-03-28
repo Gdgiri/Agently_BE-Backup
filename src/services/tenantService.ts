@@ -58,6 +58,15 @@ export class TenantService {
         emailSmtpPort?: number | null;
         emailUser?: string | null;
         emailPassword?: string | null;
+        worklyUrl?: string | null;
+        worklyApiKey?: string | null;
+        orderlyUrl?: string | null;
+        orderlyApiKey?: string | null;
+        requiresBookingAdvance?: boolean;
+        bookingAdvanceAmount?: number | null;
+        requiresOrderAdvance?: boolean;
+        orderAdvanceAmount?: number | null;
+        paymentInstructions?: string | null;
     }) {
         // Build update payload with only provided fields
         const updateData: any = {};
@@ -88,6 +97,17 @@ export class TenantService {
         if (data.emailSmtpPort !== undefined) updateData.emailSmtpPort = data.emailSmtpPort;
         if (data.emailUser !== undefined) updateData.emailUser = data.emailUser;
         if (data.emailPassword !== undefined) updateData.emailPassword = data.emailPassword;
+
+        // 🧠 Dynamic Omni-Brain Mappings (Senior Implementation)
+        if (data.worklyUrl !== undefined) updateData.worklyUrl = data.worklyUrl;
+        if (data.worklyApiKey !== undefined) updateData.worklyApiKey = data.worklyApiKey;
+        if (data.orderlyUrl !== undefined) updateData.orderlyUrl = data.orderlyUrl;
+        if (data.orderlyApiKey !== undefined) updateData.orderlyApiKey = data.orderlyApiKey;
+        if (data.requiresBookingAdvance !== undefined) updateData.requiresBookingAdvance = data.requiresBookingAdvance;
+        if (data.bookingAdvanceAmount !== undefined) updateData.bookingAdvanceAmount = data.bookingAdvanceAmount;
+        if (data.requiresOrderAdvance !== undefined) updateData.requiresOrderAdvance = data.requiresOrderAdvance;
+        if (data.orderAdvanceAmount !== undefined) updateData.orderAdvanceAmount = data.orderAdvanceAmount;
+        if (data.paymentInstructions !== undefined) updateData.paymentInstructions = data.paymentInstructions;
 
         console.log('[TenantService] Updating tenant', tenantId, 'with:', JSON.stringify(updateData));
 

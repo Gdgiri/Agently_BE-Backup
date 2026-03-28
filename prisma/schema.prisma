@@ -39,6 +39,15 @@ model Tenant {
   emailSmtpHost        String?
   emailSmtpPort        Int?
   emailUser            String?
+  worklyUrl            String?               @db.Text
+  worklyApiKey         String?               @db.Text
+  orderlyUrl           String?               @db.Text
+  orderlyApiKey        String?               @db.Text
+  requiresBookingAdvance Boolean               @default(false)
+  bookingAdvanceAmount   Decimal?              @db.Decimal(10, 2)
+  requiresOrderAdvance   Boolean               @default(false)
+  orderAdvanceAmount     Decimal?              @db.Decimal(10, 2)
+  paymentInstructions    String?               @db.Text
   aiLogs               AIGenerationLog[]
   apiKeys              ApiKey[]
   appointments         Appointment[]
@@ -205,6 +214,7 @@ model Contact {
   updatedAt          DateTime            @updatedAt
   company            String?
   email              String?
+  address            String?             @db.Text
   instagramId        String?
   profilePicUrl      String?             @db.Text
   telegramId         String?

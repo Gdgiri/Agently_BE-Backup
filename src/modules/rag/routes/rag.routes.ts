@@ -19,6 +19,9 @@ router.get('/stats', ragController.getStats);
 // DELETE /api/v1/rag/sources/:id
 router.delete('/sources/:id', ragController.deleteSource);
 
+// PATCH /api/v1/rag/sources/:id
+router.patch('/sources/:id', ragController.updateSource);
+
 // POST /api/v1/rag/query
 router.post('/query', ragController.query);
 
