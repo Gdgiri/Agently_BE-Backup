@@ -57,6 +57,7 @@ model Tenant {
   campaigns            Campaign[]
   catalogs             Catalog[]
   contacts             Contact[]
+  categories           Category[]
   enrichedLeads        EnrichedLead[]
   flows                Flow[]
   integrations         Integration[]
@@ -412,12 +413,29 @@ model Product {
   link         String?     @db.Text
   salePrice    Decimal?    @db.Decimal(10, 2)
   metadata     Json?
+  type         String?
+  categoryId   String?
+  categoryRef  Category?   @relation(fields: [categoryId], references: [id])
   tenant       Tenant      @relation(fields: [tenantId], references: [id])
   ragSources   RagSource[]
   campaigns    Campaign[]  @relation("CampaignProducts")
 
   @@unique([metaId, tenantId])
   @@index([tenantId], map: "Product_tenantId_fkey")
+}
+
+model Category {
+  id        String    @id @default(uuid())
+  name      String
+  type      String?
+  tenantId  String
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([name, tenantId, type])
+  @@index([tenantId])
 }
 
 model Catalog {

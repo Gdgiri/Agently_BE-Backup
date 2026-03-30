@@ -3,6 +3,7 @@ import { eventBus, SystemEvents } from '../events/eventBus';
 import { chatService } from './chatService';
 import { SessionService } from './SessionService';
 import { aiService } from '../ai/aiService';
+import { shopFlowService } from './shopFlowService';
 
 export class FlowExecutor {
     constructor() {
@@ -29,12 +30,23 @@ export class FlowExecutor {
         const isAIButton = payload.buttonId?.startsWith('ai_btn_');
         let triggered = false;
 
-        // 🧠 AI PRIORITY OVERRIDE: 
-        // If the user clicked an AI-generated button, they are interacting with the AI.
-        // We MUST terminate any active flow sessions to prevent the AI from being 'trapped'.
+        // 🧠 AI PRIORITY OVERRIDE:
         if (isAIButton) {
             console.log(`[FlowExecutor] 🤖 AI Button detected (${payload.buttonId}). Terminating existing sessions for AI take-over.`);
             await SessionService.terminateActiveSessions(contactId, tenantId);
+        }
+
+        // 🛍️ SHOP FLOW PRIORITY: Handle shop interaction buttons/list selections before everything else
+        const interactiveId = payload.buttonId || payload.listId;
+        if (interactiveId?.startsWith('shop_')) {
+            console.log(`[FlowExecutor] 🛒 Shop interaction detected: ${interactiveId}`);
+            const handled = await shopFlowService.routeInteraction(
+                tenantId,
+                payload.conversationId,
+                contactId,
+                interactiveId
+            );
+            if (handled) return;
         }
 
         // 1. Check for active session FIRST
@@ -76,11 +88,27 @@ export class FlowExecutor {
         }
 
         // 4. Fallback to AI Auto-Reply if enabled
-        // 🚦 PRIORITY GATE: Critical flows (enquiry/lead/vanmegam) are protected by a return early guard above.
-        // For other flows, if they can't handle the input, we allow AI to take over so the bot isn't silent.
-        // 🤖 AI ALLOWANCE: We allow AI to handle input if no trigger matched AND (it's not interactive OR it's an AI-specific button)
         if (!triggered && (!isInteractive || isAIButton)) {
             const messageText = payload.text || payload.content || '';
+            const greetingRegex = /^(hi|hello|hey|hii|helo|howdy|good (morning|afternoon|evening)|start|menu|help|ola|salut|namaste|hai|sup|yo)$/i;
+
+            // 🛍️ SHOP GREETING INTERCEPT: If user says hi/hello and no session active, start shop flow
+            if (greetingRegex.test(messageText.trim()) && !shopFlowService.hasActiveSession(tenantId, contactId)) {
+                console.log(`[FlowExecutor] 🛍️ Greeting detected — starting shop discovery flow for contact ${contactId}`);
+                const shopHandled = await shopFlowService.handleGreeting(tenantId, payload.conversationId, contactId);
+                if (shopHandled) return; // Products configured — shop flow took over
+            }
+
+            // 🛍️ SHOP TEXT INPUT: Handle user typing a shop type name while in shop session
+            if (shopFlowService.hasActiveSession(tenantId, contactId)) {
+                const session = shopFlowService.getSession(tenantId, contactId);
+                if (session?.step === 'TYPE') {
+                    // User typed a type name — try to match it
+                    const typedText = messageText.trim();
+                    const shopHandled = await shopFlowService.handleTypeSelection(tenantId, payload.conversationId, contactId, typedText);
+                    if (shopHandled) return;
+                }
+            }
 
             // Emit typing status before AI processing
             eventBus.emit(SystemEvents.TYPING_STATUS, {
@@ -201,6 +229,32 @@ export class FlowExecutor {
 
                 triggered = true;
                 break; // 💡 Only trigger the first matching flow to prevent conflicts
+            }
+
+            // 📢 CAMPAIGN TRIGGER FALLBACK: If no Flow matched, check Campaigns for keywords
+            if (!triggered && triggerType === 'INBOUND_MESSAGE') {
+                const campaigns = await prisma.campaign.findMany({
+                    where: { 
+                        tenantId,
+                        OR: [
+                            { triggerKeywords: { contains: messageText } },
+                            { slug: { equals: messageText.toLowerCase().trim() } }
+                        ]
+                    }
+                });
+
+                for (const campaign of campaigns) {
+                    const keywords = (campaign.triggerKeywords || '').toLowerCase().split(',').map(k => k.trim());
+                    const isMatched = keywords.some(k => k === incomingText) || campaign.slug?.toLowerCase() === incomingText;
+
+                    if (isMatched) {
+                        console.log(`[FlowExecutor] 📢 Campaign Trigger: "${incomingText}" matches Campaign "${campaign.name}"`);
+                        const { campaignService } = await import('./campaignService');
+                        await campaignService.triggerForContact(campaign.id, tenantId, payload.contactId);
+                        triggered = true;
+                        break;
+                    }
+                }
             }
 
             // 💡 AI INTENT FALLBACK (DISABLED): User requested flows to only trigger by exact keyword.

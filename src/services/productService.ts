@@ -26,7 +26,7 @@ export class ProductService {
         }
 
         // 2. Extract metadata (fields that aren't top-level model properties)
-        const { title, description, price, currency, category, imageUrl, status, availability, brand, condition, link, salePrice, ...metadata } = data;
+        const { title, description, price, currency, category, imageUrl, status, availability, brand, condition, link, salePrice, type, categoryId, ...metadata } = data;
 
         // 3. Save product locally first
         const product = await prisma.product.create({
@@ -43,6 +43,8 @@ export class ProductService {
                 condition,
                 link,
                 salePrice,
+                type: type || category || null,
+                categoryId: categoryId || null,
                 metadata: metadata && Object.keys(metadata).length > 0 ? metadata : null,
                 tenantId
             }
@@ -136,7 +138,7 @@ export class ProductService {
     }
 
     async update(id: string, tenantId: string, data: any) {
-        const { title, description, price, currency, category, imageUrl, status, availability, brand, condition, link, salePrice, metaId, ...metadata } = data;
+        const { title, description, price, currency, category, imageUrl, status, availability, brand, condition, link, salePrice, metaId, type, categoryId, ...metadata } = data;
 
         const updateData: any = {
             title,
@@ -151,7 +153,9 @@ export class ProductService {
             condition,
             link,
             salePrice,
-            metaId
+            metaId,
+            type: type !== undefined ? type : undefined,
+            categoryId: categoryId !== undefined ? categoryId : undefined
         };
 
         // Only update metadata if any extra fields are provided

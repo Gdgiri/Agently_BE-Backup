@@ -109,18 +109,22 @@ export class MetaService {
 
     async sendTemplate(to: string, templateName: string, languageCode: string, components: any[] = []) {
         try {
+            const payload = {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'template',
+                template: {
+                    name: templateName,
+                    language: { code: languageCode },
+                    components
+                }
+            };
+            console.log(`[MetaService] 📤 Sending Template: ${templateName} to ${to}`);
+            console.log(`[MetaService] 📦 Payload: ${JSON.stringify(payload)}`);
+
             const response = await axios.post(
                 `${this.baseUrl}/${this.phoneNumberId}/messages`,
-                {
-                    messaging_product: 'whatsapp',
-                    to,
-                    type: 'template',
-                    template: {
-                        name: templateName,
-                        language: { code: languageCode },
-                        components
-                    }
-                },
+                payload,
                 { headers: this.getHeaders() }
             );
             return response.data;
@@ -243,6 +247,22 @@ export class MetaService {
                 header = { type: 'text', text: data.header };
             }
 
+            // --- SAFETY: Meta requires at least one section AND at least one row per section ---
+            if (!data.sections || !Array.isArray(data.sections) || data.sections.length === 0) {
+                console.error('[MetaService][Error] Interactive List requires at least one section.', data);
+                throw new Error('Interactive List requires at least one section.');
+            }
+
+            const validSections = data.sections.map(section => ({
+                ...section,
+                rows: (section.rows || []).filter((row: any) => !!row.title && !!row.id).slice(0, 10)
+            })).filter(section => section.rows.length > 0);
+
+            if (validSections.length === 0) {
+                console.error('[MetaService][Error] Interactive List requires at least one section with at least one row.', data);
+                throw new Error('Interactive List requires at least one valid row.');
+            }
+
             const payload = {
                 messaging_product: 'whatsapp',
                 recipient_type: 'individual',
@@ -254,8 +274,8 @@ export class MetaService {
                     body: { text: data.body || 'Please select from the list:' },
                     footer: data.footer ? { text: data.footer } : undefined,
                     action: {
-                        button: data.buttonName,
-                        sections: data.sections
+                        button: data.buttonName || 'Select',
+                        sections: validSections
                     }
                 }
             };

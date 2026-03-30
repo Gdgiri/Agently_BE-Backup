@@ -93,6 +93,10 @@ export class CampaignService {
             : null;
 
         if (campaign.channel === 'WHATSAPP' && !template) throw new Error('Template not found');
+        if (campaign.channel === 'WHATSAPP' && typeof template?.name !== 'string') {
+            console.error(`[CampaignService] ❌ CRITICAL: Invalid template name for campaign ${campaignId}:`, template?.name);
+            throw new Error(`Invalid template name: ${template?.name}`);
+        }
 
         await prisma.campaign.update({ where: { id: campaignId }, data: { status: 'RUNNING' } });
 
@@ -158,6 +162,97 @@ export class CampaignService {
         });
 
         return { totalSent, totalFailed };
+    }
+
+    /**
+     * Trigger a campaign manually for a single contact (e.g., via Keyword)
+     */
+    async triggerForContact(campaignId: string, tenantId: string, contactId: string) {
+        console.log(`[CampaignService] 🎯 Triggering Campaign ${campaignId} for Contact ${contactId}`);
+        
+        const campaign = await prisma.campaign.findFirst({
+            where: { id: campaignId, tenantId }
+        });
+
+        if (!campaign) throw new Error('Campaign not found');
+
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+        if (!tenant?.accessToken || !tenant?.wabaId) throw new Error('Tenant credentials not configured');
+
+        const template = await prisma.messageTemplate.findUnique({ where: { id: campaign.templateId } });
+        if (!template) throw new Error('Template not found');
+
+        const contact = await prisma.contact.findUnique({ where: { id: contactId } });
+        if (!contact || !contact.phoneNumber) throw new Error('Contact phone number missing');
+
+        const metaService = new MetaService(tenant.accessToken, tenant.phoneNumberId || tenant.wabaId);
+        
+        const params = campaign.templateParams as string[];
+        const components = params && params.length > 0 ? [
+            {
+                type: 'body',
+                parameters: params.map(text => ({
+                    type: 'text',
+                    text
+                }))
+            }
+        ] : [];
+
+        try {
+            const result = await metaService.sendTemplate(contact.phoneNumber, template.name, template.language, components);
+            
+            // Safe recording: Find existing recipient or create new one
+            const existing = await prisma.campaignRecipient.findFirst({
+                where: { campaignId, contactId }
+            });
+
+            if (existing) {
+                await prisma.campaignRecipient.update({
+                    where: { id: existing.id },
+                    data: {
+                        status: 'SENT',
+                        sentAt: new Date(),
+                        metaMessageId: result.data?.messages?.[0]?.id || result.messages?.[0]?.id
+                    }
+                });
+            } else {
+                await prisma.campaignRecipient.create({
+                    data: {
+                        campaignId,
+                        contactId,
+                        status: 'SENT',
+                        sentAt: new Date(),
+                        metaMessageId: result.data?.messages?.[0]?.id || result.messages?.[0]?.id
+                    }
+                });
+            }
+
+            console.log(`[CampaignService] ✅ Trigger SUCCESS: Template ${template.name} sent to ${contact.phoneNumber}`);
+            return { success: true };
+        } catch (error: any) {
+            console.error(`[CampaignService] ❌ Trigger FAILED for ${contact.phoneNumber}:`, error.message);
+            
+            const existing = await prisma.campaignRecipient.findFirst({
+                where: { campaignId, contactId }
+            });
+
+            if (existing) {
+                await prisma.campaignRecipient.update({
+                    where: { id: existing.id },
+                    data: { status: 'FAILED', errorMessage: error.message }
+                });
+            } else {
+                await prisma.campaignRecipient.create({
+                    data: {
+                        campaignId,
+                        contactId,
+                        status: 'FAILED',
+                        errorMessage: error.message
+                    }
+                });
+            }
+            throw error;
+        }
     }
 
     async handleStatusUpdate(metaMessageId: string, status: string) {
