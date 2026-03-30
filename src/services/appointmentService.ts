@@ -122,6 +122,44 @@ export class AppointmentService {
     }
 
     /**
+     * Notifies both the customer and the agent about an appointment status change
+     */
+    private async notifyStatusChange(appointment: any, oldStatus: string) {
+        try {
+            const tenant = await prisma.tenant.findUnique({ where: { id: appointment.tenantId } });
+            if (!tenant?.phoneNumberId || !tenant?.accessToken) return;
+
+            const meta = new MetaService(tenant.accessToken, tenant.phoneNumberId);
+            const customer = await prisma.contact.findUnique({ where: { id: appointment.contactId } });
+            const staff = appointment.staffId ? await prisma.staff.findUnique({ where: { id: appointment.staffId } }) : null;
+
+            const newStatus = appointment.status.toUpperCase();
+            const customerName = customer?.name || 'Friend';
+            const dateStr = appointment.startTime.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+            const subject = appointment.serviceInterest || 'your appointment';
+
+            // 📢 MESSAGE TO CUSTOMER
+            if (customer?.phoneNumber) {
+                let customerMsg = `👋 Hi ${customerName}, your appointment for *${subject}* on *${dateStr}* has been updated to: *${newStatus}*.`;
+                if (newStatus === 'CONFIRMED') customerMsg += `\n\nWe look forward to seeing you! 🚀`;
+                if (newStatus === 'CANCELLED') customerMsg += `\n\nPlease let us know if you would like to reschedule. 🙏`;
+
+                console.log(`[AppointmentService] 📲 Notifying Customer ${customerName} of status ${newStatus}`);
+                await meta.sendMessage(customer.phoneNumber, customerMsg);
+            }
+
+            // 👔 MESSAGE TO AGENT
+            if (staff?.phoneNumber) {
+                const agentMsg = `🔔 *Appointment Update*\n\nThe appointment for *${customerName}* (${subject}) has been updated to *${newStatus}*.\nTime: ${dateStr}`;
+                console.log(`[AppointmentService] 💼 Notifying Agent ${staff.name} of status ${newStatus}`);
+                await meta.sendMessage(staff.phoneNumber, agentMsg);
+            }
+        } catch (err) {
+            console.error('[AppointmentService] Failed to send status change notifications:', err);
+        }
+    }
+
+    /**
      * Finds the first available active staff member for a given time slot.
      */
     private async findFirstAvailableStaff(tenantId: string, start: Date, end: Date): Promise<string | null> {
@@ -202,6 +240,12 @@ export class AppointmentService {
     }
 
     async update(id: string, tenantId: string, data: any) {
+        // Fetch current to detect status change
+        const current = await (prisma as any).appointment.findUnique({
+            where: { id },
+            select: { status: true }
+        });
+
         const updateData: any = { ...data };
         if (updateData.startTime) updateData.startTime = new Date(updateData.startTime);
         if (updateData.endTime) updateData.endTime = new Date(updateData.endTime);
@@ -212,6 +256,12 @@ export class AppointmentService {
         }
 
         const appointment = await appointmentRepository.update(id, updateData);
+
+        // 🔔 NOTIFY ON STATUS CHANGE
+        if (data.status && current && data.status.toUpperCase() !== current.status.toUpperCase()) {
+            console.log(`[AppointmentService] 🔔 Status change detected (${current.status} -> ${data.status}). Triggering notifications.`);
+            await this.notifyStatusChange(appointment, current.status);
+        }
 
         // 📈 CRM: Update lead stage
         await contactService.deriveAndSetLeadStage(appointment.contactId, tenantId);
