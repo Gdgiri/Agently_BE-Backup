@@ -342,22 +342,22 @@ export class ProductService {
                 productId,
                 title: data.title,
                 type: data.type || 'BOT_DOC', 
-                content: data.content,
-                url: data.url,
                 status: 'PROCESSED'
             }
         });
 
         // Trigger indexing (Simple chunking)
         const chunks = data.content.split(/\n\s*\n/);
-        const { ragChunkRepository } = await import('../repositories/ragChunkRepository');
         
-        for (const chunkText of chunks) {
+        for (let i = 0; i < chunks.length; i++) {
+            const chunkText = chunks[i];
             if (chunkText.trim().length < 10) continue;
-            await ragChunkRepository.create({
-                sourceId: source.id,
-                content: chunkText.trim(),
-                embedding: [] // Embedding is usually handled by a background worker or provider
+            await (prisma as any).ragChunk.create({
+                data: {
+                    sourceId: source.id,
+                    content: chunkText.trim(),
+                    index: i
+                }
             });
         }
 

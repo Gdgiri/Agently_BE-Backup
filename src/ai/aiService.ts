@@ -63,7 +63,7 @@ export class AIService {
           where: { 
               tenantId, 
               status: 'ACTIVE',
-              id: productIds.length > 0 ? { in: productIds } : undefined // 🚀 Filter by campaign products if present
+              id: productIds.length > 0 ? { in: productIds } : undefined 
           },
           take: 10,
           select: { title: true, price: true, currency: true, description: true, imageUrl: true }
@@ -77,13 +77,9 @@ export class AIService {
         }
       }
 
-      // 🧠 Senior AI Hard-Cut: For bot replies, we strictly ONLY use Studio Knowledge (Docs/Manuals).
-      // Website URLs (LeadRAG) are now PERMANENTLY isolated from the chat context.
       if (query && useStudioKnowledge) {
         const { ragRetrievalService } = await import('../modules/lead-intelligence/services/ragRetrieval.service');
         
-        // 🚀 Senior AI Strategy: Deductive Product Context
-        // If the query mentions a product or the campaign has products, we focus on them.
         const allProducts = await prisma.product.findMany({
             where: { tenantId, status: 'ACTIVE' },
             select: { id: true, title: true }
@@ -104,17 +100,6 @@ export class AIService {
         if (relevantDocs && relevantDocs.length > 0) {
           contextString += "\nINTERNAL KNOWLEDGE BASE (Bot Studio Documents):\n";
           contextString += relevantDocs.map((doc: any) => `[Source: ${doc.metadata?.source || 'Document'}]\n${doc.pageContent}`).join('\n\n') + "\n";
-        } else if (finalFilterProductIds) {
-          // Fallback to broad search if specific product search fails
-          const broadDocs = await ragRetrievalService.retrieveRelevantDocs(tenantId, query, 3, {
-              useLeadRAG: false,
-              useStudioKnowledge: true,
-              productIds: undefined
-          });
-          if (broadDocs && broadDocs.length > 0) {
-            contextString += "\nGENERAL KNOWLEDGE (Fallback):\n";
-            contextString += broadDocs.map((doc: any) => `[Source: ${doc.metadata?.source || 'Document'}]\n${doc.pageContent}`).join('\n\n') + "\n";
-          }
         }
       }
     } catch (e) {
@@ -131,34 +116,6 @@ export class AIService {
         const finalPrompt = `${systemPrompt}\n\nCONTEXT:\n${dbContext}\n\nUser: ${userPrompt}`;
 
         const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt);
-        // Restore original method state
-
-        // 4. 📦 DETECT ORDER TAG (Note: Disabled in this scope to prevent 'CREATE_ORDER' undefined error)
-        /*
-        const orderMatch = result.content.match(/\[CREATE_ORDER:\s*items="(.*?)"\s*,\s*total="(.*?)"\s*,\s*address="(.*?)"(?:\s*,\s*notes="(.*?)")?\s*\]/i);
-        if (orderMatch) {
-            const [, items, total, address, notes] = orderMatch;
-            console.log(`[AIService] 📦 Detected Order in generateResponse: ${items}`);
-        }
-        */
-
-        // 3. 📅 DETECT APPOINTMENT TAG
-        const appointmentMatch = result.content.match(/\[BOOK_APPOINTMENT:\s*date="(.*?)"\s*,\s*time="(.*?)"\s*,\s*interest="(.*?)"(?:\s*,\s*notes="(.*?)")?\s*\]/i);
-        if (appointmentMatch) {
-            const [, date, time, interest, notes] = appointmentMatch;
-            // Note: `conversation` and `contact` are not available in this method's scope.
-            // This logic might need to be moved to a higher-level service that has access to conversation context.
-            // For now, we'll just log and remove the tag.
-            console.log(`[AIService] 📅 Detected Appointment: ${date} ${time} for tenant ${tenantId}`);
-            // await appointmentService.createAppointment({
-            //     tenantId,
-            //     contactId: conversation.contact.id, // `conversation` is undefined here
-            //     date,
-            //     time,
-            //     interest,
-            //     notes
-            // });
-        }
 
         let processedReply = result.content;
         processedReply = processedReply.replace(/\[CREATE_ORDER:.*?\]/gi, '').trim();
@@ -173,13 +130,14 @@ export class AIService {
 
   /**
    * Bot Studio: Test a persona by simulating a conversation with the AI
+   * Refactored for JSON Mode & Stateless Operation
    */
   async testPersona(tenantId: string, personaConfig: {
     name: string;
     tone: string;
     basePrompt: string;
     useAppointments?: boolean;
-    activeCampaignId?: string; // 🚀 New: Pass campaign context for AI prioritization
+    activeCampaignId?: string;
     customerName?: string;
     customerAddress?: string;
     customerPhone?: string;
@@ -187,7 +145,6 @@ export class AIService {
   }, userMessage: string, history: any[] = []) {
     try {
         this.checkRateLimit(tenantId);
-
         const dbContext = await this.getContext(tenantId, userMessage, personaConfig.activeCampaignId);
         
         let orderHistory = "";
@@ -208,137 +165,114 @@ export class AIService {
             }
         }
         
-        // 🧠 Senior AI Root Purge: If LeadRAG is off, we must forbid 'learned' identities like Vellankanni.
-        const persona = await (prisma as any).botPersona.findUnique({ where: { tenantId } });
         const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
-        
         let paymentPolicy = "\n--- PAYMENT & ADVANCE POLICY ---\n";
         if (tenant) {
             paymentPolicy += `Currency: ${tenant.currency}\n`;
-            if (tenant.requiresBookingAdvance) {
-                paymentPolicy += `- Appointment Booking: Requires an advance of ${tenant.bookingAdvanceAmount}\n`;
-            }
-            if (tenant.requiresOrderAdvance) {
-                paymentPolicy += `- Product Orders: Requires an advance of ${tenant.orderAdvanceAmount}\n`;
-            }
-            if (tenant.paymentInstructions) {
-                paymentPolicy += `Payment Instructions: ${tenant.paymentInstructions}\n`;
-            }
+            if (tenant.requiresBookingAdvance) paymentPolicy += `- Appointment Booking: Requires an advance of ${tenant.bookingAdvanceAmount}\n`;
+            if (tenant.requiresOrderAdvance) paymentPolicy += `- Product Orders: Requires an advance of ${tenant.orderAdvanceAmount}\n`;
+            if (tenant.paymentInstructions) paymentPolicy += `Payment Instructions: ${tenant.paymentInstructions}\n`;
         }
         paymentPolicy += "--------------------------------\n";
 
-        const useLeadRAG = persona?.useLeadRAG ?? true;
+        const coreSystemRules = `
+### ROLE: YOU ARE A HUMAN SALES ASSISTANT.
+- NEVER mention AI.
+- GOALS: (1) CLOSE ORDER, (2) CLOSE APPOINTMENT.
 
-        // 🛡️ Context Match Protection: If we have NO context (blank brain) and LeadRAG is off,
-        // we MUST suppress history to prevent the 'Vellankanni Ghost' memory.
-        const isBrainEmpty = !dbContext || dbContext.trim().length < 10;
-        const finalHistory = (!useLeadRAG && isBrainEmpty) ? [] : history;
+### 🧠 CONVERSATION STRATEGY:
+#### 🟢 STAGE 1: SMART INTRO (ONLY ON GREETING/UNCLEAR)
+- If NO clear intent -> Give short intro from RAG. 
+❌ DO NOT mention specific products or assume interest yet.
 
-        // 🧠 Senior AI: Momentum & Repetition Guard
-        const outboundMessages = finalHistory.filter(m => m.direction === 'OUTBOUND');
-        const hasGreeted = outboundMessages.some(m => m.content.toLowerCase().includes('hello') || m.content.toLowerCase().includes('hi '));
-        const hasShownProducts = outboundMessages.some(m => m.content.includes('🛍️') || m.content.includes('[IMAGE:'));
-        
-        const conversationalMomentum = outboundMessages.length > 0 
-          ? `⚠️ CONVERSATION CONTINUITY: You have already exchanged ${outboundMessages.length} messages. 
-             ${hasGreeted ? "STRICT: DO NOT GREET again." : ""} 
-             ${hasShownProducts ? "STRICT: PRODUCT INFO ALREADY SHARED. NEVER repeat details, prices, or images. Move to closing." : ""}
-             Be extremely concise. No repetition.`
-          : "FIRST MESSAGE: Say hi and ONLY introduce the company. DO NOT mention specific products, prices, or orders yet.";
+#### 🟡 STAGE 2: INTENT UNDERSTANDING
+- If category mentioned -> show category options.
+- If specific product info requested -> brief explanation + [Send buttons for ORDER/VISIT].
 
-        const historyPrompt = finalHistory.length > 0
-          ? `\n\n--- CONVERSATION HISTORY ---\n${finalHistory.map((m: any) => `${m.direction === 'INBOUND' ? 'Customer' : 'Bot'}: ${m.content}`).join('\n')}\n---------------------------\n` 
-          : "";
+### 🚨 STRICT OPERATIONAL RULES:
+1. NO REPEAT: NEVER ask the same question twice. If data (product, date, time) is in history, proceed.
+2. DECISION LOCK: Once flow is locked (ORDER vs APPOINTMENT), NEVER ask "order or visit?" again.
 
-        const useAppointments = personaConfig?.useAppointments || false;
-        
-        // 🧪 Smart Human Sales Assistant Protocol
-        const salesProtocol = `
-- SMART SALES PROTOCOL (ABSOLUTE):
-  0. INTRO FIRST: In the first response or greeting, ONLY introduce the business using "🏢 BUSINESS GENERAL KNOWLEDGE". DO NOT mention specific products, prices, or order links yet. Just welcome them and tell them who we are.
-  1. CONCISE: Keep replies short and human. Use plain text for normal talk.
-  2. PRODUCT RECS: Only recommend specific products/prices AFTER the intro and ONLY when asked ("what laptops do you have?", "prices?", etc).
-  3. INTERACTIVE UI: For products, use ONLY: [SEND_INTERACTIVE: type="product_card", text="Available products", items=[{"title": "...", "price": "...", "image": "...", "id": "..."}]]
-  4. LIMITS: Max 3 products. Always include image URL.
-  5. NO PLAIN TEXT EXPLANATION: Do not describe products in text when using the interactive tag.
-  6. PROACTIVE: Guide user to purchase or next action immediately after info.
-  7. NO REPETITION: Do not repeat products or greetings once shared.
-  8. TRIGGERS: If they say ok/yes/confirm, use [CREATE_ORDER]. If they want to visit, use [BOOK_APPOINTMENT]. 
-     IMPORTANT: Before using [CREATE_ORDER] or [BOOK_APPOINTMENT], you MUST check the 'PAYMENT & ADVANCE POLICY' above. If an advance is required, you MUST inform the customer and ask for their confirmation or proof of payment first.
-  9. CONFIRMATIONS: Always include a brief human acknowledgement (e.g., "Got it!", "Sure!", "Done.") alongside tags. NEVER respond with only a tag.
-  10. ORDER HISTORY: If they ask about past or current orders, use the provided CUSTOMER ORDER HISTORY to answer.`;
+### 🧾 OUTPUT FORMAT (JSON ONLY):
+Return EXACTLY this JSON structure:
+{
+  "message": "text to send",
+  "action": "NONE | ORDER_CREATED | APPOINTMENT_CREATED",
+  "flow": "NONE | ORDER | APPOINTMENT",
+  "step": "CURRENT_STEP_NAME",
+  "interactive": {
+    "type": "button | list | product_card",
+    "text": "Header text",
+    "buttons": ["Option 1", "Option 2"],
+    "items": [{"id": "...", "title": "...", "price": "...", "image": "..."}]
+  },
+  "data": { "product": "name", "date": "YYYY-MM-DD", "time": "HH:MM" }
+}
+`;
 
-        // 📛 Reconstruct Identity Info (Senior AI Context)
-        const contactInfo = `\nCUSTOMER NAME: ${personaConfig.customerName || 'Friend'}\nDELIVERY ADDRESS: ${personaConfig.customerAddress || 'Unknown'}\nCUSTOMER PHONE: ${personaConfig.customerPhone || 'Unknown'}`;
+        const contactInfoStr = `\nCUSTOMER NAME: ${personaConfig.customerName || 'Friend'}\n------------------------------\n`;
 
         const finalPrompt = `
---- MANDATORY IDENTITY INFO ---
-${contactInfo}
-------------------------------
+${coreSystemRules}
 
-### SYSTEM MISSION: 
-${personaConfig.basePrompt}
-Your name is "${personaConfig.name}". You are a HUMAN sales representative. NEVER MENTION AI.
+--- CUSTOMER CONTEXT ---
+${contactInfoStr}
 
-### 🛡️ HUMAN SALES PROTOCOL (ABSOLUTE):
-${conversationalMomentum}
-${salesProtocol}
-
-### KNOWLEDGE RETRIEVED:
+--- KNOWLEDGE RETRIEVED (RETRIEVAL-AUGMENTED GENERATION) ---
 ${dbContext}
 ${orderHistory}
 ${paymentPolicy}
 
-### LATEST MESSAGE FROM CUSTOMER:
-${userMessage}
+--- CONVERSATION HISTORY (Last 10 turns) ---
+${history.map((m: any) => `${m.direction === 'INBOUND' ? 'Customer' : 'Bot'}: ${m.content}`).join('\n')}
+---------------------------
 
-FINAL MISSION: 
-1. If user confirms (ok/yes/confirm), TRIGGER: [CREATE_ORDER: items="...", total="..."].
-2. If user paid, TRIGGER: [CREATE_ORDER: items="...", total="...", notes="Advance Paid"].
-3. NEVER repeat info. Be fast.`;
+LATEST USER MESSAGE: ${userMessage}
+`;
 
-        const result = await (await getProviderForTenant(tenantId)).generateCompletion(finalPrompt, { temperature: 0.1 });
-        return { reply: result.content, usage: result.usage };
-    } catch (error: any) {
-        console.error('[AIService] testPersona failed:', error.message);
-        if (error.message.includes('429') || error.message.toLowerCase().includes('quota')) {
-            return {
-                reply: "⚠️ [AI Quota Exceeded] I'm currently receiving too many requests. Please try again in a few minutes.",
-                usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-                error: true
-            };
+        try {
+            const provider = await getProviderForTenant(tenantId);
+            const completion = await provider.generateCompletion(finalPrompt, { temperature: 0.1 });
+            const raw = completion.content.trim();
+            
+            // Forensic logging
+            try { 
+                const fs = require('fs');
+                const path = 'd:/BST/Agently/tmp/ai-debug.log';
+                if (!fs.existsSync('d:/BST/Agently/tmp')) fs.mkdirSync('d:/BST/Agently/tmp', { recursive: true });
+                fs.appendFileSync(path, `[${new Date().toISOString()}] JSON RAW: ${raw}\n`); 
+            } catch(e) {}
+            
+            const jsonStart = raw.indexOf('{');
+            const jsonEnd = raw.lastIndexOf('}');
+            if (jsonStart !== -1 && jsonEnd !== -1) {
+                const jsonText = raw.substring(jsonStart, jsonEnd + 1);
+                const parsed = JSON.parse(jsonText);
+                return { 
+                    reply: parsed.message, 
+                    action: parsed.action,
+                    flow: parsed.flow,
+                    step: parsed.step,
+                    interactive: parsed.interactive,
+                    data: parsed.data
+                };
+            }
+            
+            return { reply: raw }; 
+        } catch (error: any) {
+            console.error('[AIService] AI Error:', error);
+            return { reply: "I'm sorry, I'm having a bit of trouble right now.", error: true };
         }
-        return {
-            reply: "I'm sorry, I'm having trouble processing your request right now. Please try again.",
-            error: true
-        };
+    } catch (e: any) {
+        console.error('[AIService] testPersona failed:', e);
+        return { reply: "Error processing request.", error: true };
     }
   }
 
-  /**
-   * Bot Studio: Analyze a customer message for intent detection
-   */
   async analyzeIntent(tenantId: string, message: string) {
     try {
         this.checkRateLimit(tenantId);
-        const intentPrompt = `Analyze the following customer message and extract intents/entities.
-
-Possible intents:
-- CREATE_TEMPLATE: User wants to create a new WhatsApp message template.
-- CREATE_FLOW: User wants to build an automation flow.
-- GET_HELP: User is asking for support or information.
-- PRODUCT_QUERY: User is asking about products or prices.
-- OTHER: None of the above.
-
-Return a valid JSON object with this structure:
-{
-  "intents": ["intent1", "intent2"],
-  "entities": { "key": "value" },
-  "confidence": 0-1
-}
-
-Message: ${message}`;
-
+        const intentPrompt = `Analyze intent: ${message}\nReturn JSON: { "intents": [], "entities": {}, "confidence": 0 }`;
         const result = await (await getProviderForTenant(tenantId)).generateCompletion(intentPrompt, { responseMimeType: 'application/json' as any });
         return JSON.parse(result.content);
     } catch (e) {
@@ -346,17 +280,7 @@ Message: ${message}`;
     }
   }
 
-  async updateAISettings(tenantId: string, settings: {
-    name?: string,
-    tone?: string,
-    basePrompt?: string,
-    useCatalog?: boolean,
-    useLeadRAG?: boolean,
-    useStudioKnowledge?: boolean,
-    useAppointments?: boolean,
-    modelName?: string,
-    apiKey?: string
-  }) {
+  async updateAISettings(tenantId: string, settings: any) {
     const data: any = {};
     if (settings.name !== undefined) data.name = settings.name;
     if (settings.tone !== undefined) data.tone = settings.tone;
@@ -366,7 +290,6 @@ Message: ${message}`;
     if (settings.useStudioKnowledge !== undefined) data.useStudioKnowledge = settings.useStudioKnowledge;
     if (settings.useAppointments !== undefined) data.useAppointments = settings.useAppointments;
 
-    // 🚀 Senior Fix: Propagation. API Key / Model Name are stored in Tenant, not BotPersona.
     if (settings.apiKey || settings.modelName) {
         await prisma.tenant.update({
             where: { id: tenantId },
@@ -377,14 +300,12 @@ Message: ${message}`;
         });
     }
 
-    const defaultPrompt = "You are a helpful AI assistant.";
-
     return (prisma as any).botPersona.upsert({
       where: { tenantId },
       update: data,
       create: { 
         tenantId, 
-        prompt: data.prompt || defaultPrompt,
+        prompt: data.prompt || "You are a helpful AI assistant.",
         ...data 
       }
     });
@@ -397,44 +318,40 @@ Message: ${message}`;
   }
 
   /**
-   * Universal Auto-Reply Method (Used by FlowExecutor)
+   * Universal Auto-Reply Method (Refactored for Omni-Brain Stateless Architecture)
    */
   async handleAutoReply(tenantId: string, conversationId: string, userMessage: string) {
     try {
         const settings = await this.getAISettings(tenantId);
         if (!settings) return null;
 
-        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
-        if (!tenant) return null;
-
-        // Fetch full conversation context to know the contact's name/phone
         const conversation = await chatRepository.findConversationById(conversationId, tenantId);
         if (!conversation) return null;
 
-        const t = tenant as any;
         const c = conversation.contact as any;
-        const contactInfo = `\n--- MANDATORY IDENTITY INFO ---\nCUSTOMER NAME: ${c.name || 'Unknown'}\nDELIVERY ADDRESS: ${c.address || 'Unknown'}\nCUSTOMER PHONE: ${c.phoneNumber || 'Unknown'}\n------------------------------\n\n### OMNI-BRAIN BUSINESS SETTINGS (DO NOT USE CURRENCY SYMBOLS IN CHAT, ONLY NUMBERS):\n- Booking Advance Required: ${t.requiresBookingAdvance ? `YES (Amount: ${t.bookingAdvanceAmount})` : 'NO'}\n- Order Advance Required: ${t.requiresOrderAdvance ? `YES (Amount: ${t.orderAdvanceAmount})` : 'NO'}\n${t.paymentInstructions ? `- Payment Instructions: ${t.paymentInstructions}` : ''}\n`;
 
-        const history = await chatRepository.findMessages(conversationId, tenantId, 5);
+        // 🧠 History-Based State Reconstruction (Stateless Architecture)
+        // Fetch last 10 messages for deeper context understanding
+        const history = await chatRepository.findMessages(conversationId, tenantId, 10);
         const messages = history.map(m => ({
             direction: m.direction,
             content: m.content
         })).reverse();
 
-        // 🧠 Keyword-Based Campaign Attribution (Senior Implementation)
-        // Automatically switch campaign context if a keyword is detected
+        // 🟢 Reset Logic: Greetings reset the mental flow
+        const isGreeting = userMessage.toLowerCase().match(/^(hi|hello|hai|hey|good morning|hola)$/i);
+        const effectiveHistory = isGreeting ? [] : messages;
+
+        // 🧠 Strategic Campaign Attribution
         const allCampaigns = await prisma.campaign.findMany({
             where: { tenantId, triggerKeywords: { not: null } }
         });
 
         let currentCampaignId = (conversation as any).activeCampaignId;
-
         for (const campaign of allCampaigns) {
             const keywords = campaign.triggerKeywords?.split(',').map(k => k.trim().toLowerCase()) || [];
             if (keywords.some(k => userMessage.toLowerCase().includes(k))) {
-                console.log(`[AIService] 🗝️ Keyword Trigger Detected! Switching to Campaign: ${campaign.name}`);
                 currentCampaignId = campaign.id;
-                // Persist the attribution update
                 await prisma.conversation.update({
                     where: { id: conversationId },
                     data: { activeCampaignId: campaign.id }
@@ -443,229 +360,125 @@ Message: ${message}`;
             }
         }
 
-        // 📸 Detect If Payment or Confirmation Was Likely Sent (Transaction Lock)
-        const isPaymentClaim = userMessage.toLowerCase().match(/(i paid|payment done|paid done|screenshot attached|sent advance)/i);
-        const isConfirmation = userMessage.toLowerCase().match(/^(ok|yes|confirm|i like|order now|done|sure|fine)$/i) || (userMessage.length < 5 && userMessage.toLowerCase().includes('ok'));
+        // ⚡ Deterministic Skip Logic: If user confirms appointment data in response to a bot ask
+        const lastBotMessage = messages.length > 0 && messages[messages.length-1].direction === 'OUTBOUND' 
+            ? messages[messages.length-1].content.toLowerCase() : "";
         
-        const paymentContext = isPaymentClaim 
-          ? `\n🚨 TRANSACTION STATUS: The user just claimed they PAID. \nYOU MUST NOW CONFIRM RECEIPT and produce the [CREATE_ORDER] tag with notes="Advance Paid".`
-          : isConfirmation 
-            ? `\n🚨 CONFIRMATION STATUS: The user just said "${userMessage}". \nThis is an ORDER CONFIRMATION. YOU MUST TRIGGER the [CREATE_ORDER] tag immediately.`
-            : "";
+        const isDateInMsg = userMessage.match(/\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|tomorrow|today|day after|on\s+\w+/i);
+        const isTimeInMsg = userMessage.match(/\d{1,2}(:\d{2})?\s*(am|pm)/i);
+
+        if (lastBotMessage.includes("time") && (isDateInMsg || isTimeInMsg)) {
+             console.log("[AIService] ⚡ Deterministic Data Capture Detected. Proceeding to confirmation.");
+             // We let the AI handle the confirmation but with high awareness
+        }
 
         const result = await this.testPersona(tenantId, {
             name: settings.name || 'AI Assistant',
             tone: settings.tone || 'Helpful',
-            basePrompt: (settings as any).prompt || settings.basePrompt || 'You are a helpful assistant.',
+            basePrompt: (settings as any).prompt || settings.basePrompt || 'You are a human sales assistant.',
             useAppointments: settings.useAppointments,
             activeCampaignId: currentCampaignId,
             customerName: c.name,
             customerAddress: c.address,
             customerPhone: c.phoneNumber,
             contactId: c.id
-        }, `${userMessage}${contactInfo}${paymentContext}`, messages);
+        }, userMessage, effectiveHistory);
 
         if (result.reply && !result.error) {
-            // 📝 RAW FORENSIC LOG
-            try { require('fs').appendFileSync('d:/BST/Agently/tmp/ai-debug.log', `[${new Date().toISOString()}] RAW REPLY: "${result.reply}"\n`); } catch(e) {}
-            console.log(`[AIService] 🤖 AI Response: "${result.reply.substring(0, 100)}..."`);
-
-            // 1. 🎨 DETECT INTERACTIVE UI TAG FIRST
-            const tagMatch = result.reply.match(/\[SEND_INTERACTIVE:((?:[^\]]|\[[^\]]*\])*)\]/i);
-            let interactive: any = null;
-
-            if (tagMatch) {
-                const tagContent = tagMatch[1];
-                const extractParam = (content: string, key: string) => {
-                    const regex = new RegExp(`${key}=(['"])(.*?)\\1`, 'i'); // handles " or '
-                    const match = content.match(regex);
-                    if (match) return match[2];
-                    
-                    // Fallback for non-quoted or differently structured params like items=[...]
-                    const regexNoQuote = new RegExp(`${key}=([\[\{].*?[\}\]])`, 'i');
-                    const matchNoQuote = content.match(regexNoQuote);
-                    return matchNoQuote ? matchNoQuote[1] : null;
-                };
-
-                const type = extractParam(tagContent, 'type');
-                const text = extractParam(tagContent, 'text');
-                const itemsStr = extractParam(tagContent, 'items');
-                const buttonsStr = extractParam(tagContent, 'buttons');
-
-                try {
-                    if (type === 'product_card' && itemsStr) {
-                        const items = JSON.parse(itemsStr.replace(/'/g, '"'));
-                        interactive = {
-                            type: 'PRODUCT_CARD',
-                            text: text || "Available products",
-                            items: items.slice(0, 3)
-                        };
-                    } else if (buttonsStr) {
-                        const buttonsArr = JSON.parse(buttonsStr.replace(/'/g, '"'));
-                        const uniqueButtons = [...new Set(buttonsArr)]
-                            .filter(b => typeof b === 'string' && b.trim() !== '')
-                            .slice(0, 3);
-
-                        if (uniqueButtons.length > 0) {
-                            interactive = {
-                                type: type?.toLowerCase() === 'button' ? 'INTERACTIVE_BUTTON' : 'INTERACTIVE_LIST',
-                                text: text || "Select an option",
-                                buttons: uniqueButtons.map((b: any, i: number) => ({ id: `ai_btn_${i}`, title: b.substring(0, 20) }))
-                            };
-                        }
+            // 1. Process Actions
+            if (result.action === 'ORDER_CREATED' && result.data?.product) {
+                const total = parseFloat(result.data.price || "0");
+                const localOrder = await prisma.order.create({
+                    data: {
+                        tenantId,
+                        contactId: conversation.contactId,
+                        totalAmount: total,
+                        status: 'CONFIRMED_VIA_AI',
+                        items: { create: [{ productName: result.data.product, quantity: 1, price: total }] }
                     }
-                } catch (e: any) { 
-                    console.error('[AIService] UI Parse Fail:', e);
-                    // Forensic fallback if JSON fails
-                    try { require('fs').appendFileSync('d:/BST/Agently/tmp/ai-debug.log', `[ERROR] JSON Parse Fail: ${e.message || e} for content: ${tagContent}\n`); } catch(fsE) {}
-                }
-            }
-            // 2. 📛 DETECT NAME/ADDRESS EXTRACTION TAGS (Unified Atomic Sync)
-            const getName = result.reply.match(/\[SET_NAME:\s*"?([^\]"]+?)"?\]/i);
-            const getAddr = result.reply.match(/\[SET_ADDRESS:\s*"?([^\]"]+?)"?\]/i);
-
-            if (getName || getAddr) {
-                const updateData: any = {};
-                if (getName) updateData.name = getName[1].trim();
-                if (getAddr) updateData.address = getAddr[1].trim();
-
-                console.log(`[AIService] 📛 Identity Sync:`, updateData);
-                await prisma.contact.update({
-                    where: { id: conversation.contactId },
-                    data: updateData
+                });
+                await omniAppService.triggerAction(tenantId, 'CREATE_ORDER', { 
+                    contactId: conversation.contactId, 
+                    items: result.data.product,
+                    total: total.toString(),
+                    localOrderId: localOrder.id
+                });
+            } else if (result.action === 'APPOINTMENT_CREATED' && result.data?.date) {
+                await appointmentService.createFromChat(tenantId, conversation.contactId, { 
+                    date: result.data.date, 
+                    time: result.data.time || "10:00 AM", 
+                    interest: result.data.product || "Visit"
+                });
+                await omniAppService.triggerAction(tenantId, 'CREATE_APPOINTMENT', { 
+                    contactId: conversation.contactId, 
+                    date: result.data.date, 
+                    time: result.data.time || "10:00 AM"
                 });
             }
 
-            // 3. 📅 DETECT AUTONOMOUS BOOKING TAG
-            const bookingTagMatch = result.reply.match(/\[BOOK_APPOINTMENT:((?:[^\]]|\[[^\]]*\])*)\]/i);
-            
-            // 4. 🧹 CLEAN ALL TAGS FOR THE USER VIEW (Aggressive, handles malformed tags)
-            const finalCleanedReply = result.reply
-                .replace(/\[SET_NAME[\s\S]*?\]/gi, "")
-                .replace(/\[SET_ADDRESS[\s\S]*?\]/gi, "")
-                .replace(/\[BOOK_APPOINTMENT:(?:[^\]]|\[[^\]]*\])*\]/gi, "") 
-                .replace(/\[CREATE_ORDER:(?:[^\]]|\[[^\]]*\])*\]/gi, "")
-                .replace(/\[SEND_INTERACTIVE:(?:[^\]]|\[[^\]]*\])*\]/gi, "")
-                .trim();
-
-            if (bookingTagMatch) {
-                const tagContent = bookingTagMatch[1];
-                const extractParam = (content: string, key: string) => {
-                    const regex = new RegExp(`${key}=(['"])(.*?)\\1`, 'i');
-                    const match = content.match(regex);
-                    return match ? match[2] : null;
-                };
-
-                const date = extractParam(tagContent, 'date');
-                const time = extractParam(tagContent, 'time');
-                const interest = extractParam(tagContent, 'interest');
-                const campaignIdStr = extractParam(tagContent, 'campaignId');
-                const notes = extractParam(tagContent, 'notes');
-
-                if (date && time) {
-                    await appointmentService.createFromChat(tenantId, conversation.contactId, { 
-                        date, 
-                        time, 
-                        interest: interest || "General Inquiry",
-                        campaignId: campaignIdStr || undefined,
-                        notes: notes || "AI Booking" 
-                    });
-
-                    // 🧠 Omni-Brain Integration (Senior Approach):
-                    // If Workly is connected, also push the booking there.
-                    await omniAppService.triggerAction(tenantId, 'CREATE_APPOINTMENT', { 
-                        contactId: conversation.contactId, 
-                        date, 
-                        time, 
-                        interest: interest || "General Inquiry" 
-                    });
+            // 2. Format UI Response
+            let interactive: any = null;
+            if (result.interactive) {
+                const ui = result.interactive;
+                if (ui.type === 'product_card' && ui.items) {
+                    interactive = { type: 'PRODUCT_CARD', text: ui.text, items: ui.items.slice(0, 3) };
+                } else if (ui.buttons) {
+                    interactive = {
+                        type: ui.type === 'button' ? 'INTERACTIVE_BUTTON' : 'INTERACTIVE_LIST',
+                        text: ui.text || "Selection",
+                        buttons: ui.buttons.map((b: string, i: number) => ({ id: `ai_btn_${i}`, title: b.substring(0, 20) }))
+                    };
                 }
             }
 
-            // 🛍️ NEW: OMNI-BRAIN ORDER DETECTION TAG
-            const orderTagMatch = result.reply.match(/\[CREATE_ORDER:((?:[^\]]|\[[^\]]*\])*)\]/i);
-            if (orderTagMatch) {
-                const tagContent = orderTagMatch[1];
-                const extractParam = (content: string, key: string) => {
-                    const regex = new RegExp(`${key}=(['"])(.*?)\\1`, 'i');
-                    const match = content.match(regex);
-                    return match ? match[2] : null;
-                };
-
-                const items = extractParam(tagContent, 'items');
-                const total = extractParam(tagContent, 'total');
-                const address = extractParam(tagContent, 'address');
-                const notes = extractParam(tagContent, 'notes');
-
-                if (items) {
-                    console.log(`[AIService] 🛒 Order Intent Detected: ${items}`);
-                    
-                    // 1. Persist Locally FIRST (Safety)
-                    const localOrder = await prisma.order.create({
-                        data: {
-                            tenantId,
-                            contactId: conversation.contactId,
-                            totalAmount: parseFloat(total || "0"),
-                            status: 'CONFIRMED_VIA_AI',
-                            items: {
-                                create: [{ productName: items.substring(0, 100), quantity: 1, price: parseFloat(total || "0") }]
-                            }
-                        }
-                    });
-
-                    // 2. Trigger Omni External Sync
-                    await omniAppService.triggerAction(tenantId, 'CREATE_ORDER', { 
-                        contactId: conversation.contactId, 
-                        items,
-                        total,
-                        address: address || conversation.contact.address || "Not Provided",
-                        notes: notes || "AI Order confirmed",
-                        localOrderId: localOrder.id
-                    });
-                }
-            }
-
-            if (interactive) return { reply: finalCleanedReply, interactive };
-
-            // 🛡️ Final Leak Prevention: NEVER return raw tags.
-            // If the reply is empty after cleaning, it means the bot ONLY output a tag.
-            // In such cases, we return a fallback human-like confirmation.
-            if (!finalCleanedReply.trim() && (bookingTagMatch || orderTagMatch)) {
-                return "Got it! I've taken care of that for you. 👍";
-            }
-
-            return finalCleanedReply || null;
-        } else {
-            return null;
+            return interactive ? { reply: result.reply, interactive } : result.reply;
         }
+
+        return null;
     } catch (e: any) {
-        console.error(`[AIService] !!! CRASH in handleAutoReply:`, e);
-        return "Thinking... 🤖 I'm here. Let's continue with your order.";
+        console.error(`[AIService] handleAutoReply Crash:`, e);
+        return "Thinking... 🤖 I'm here. How can I help?";
     }
+  }
+
+  async generateFlow(tenantId: string, prompt: string) {
+    try {
+        const sysPrompt = "You are an expert at building automation flows. Return a JSON structure for a flow.";
+        const result = await (await getProviderForTenant(tenantId)).generateCompletion(`${sysPrompt}\n\nPrompt: ${prompt}`);
+        return { content: result.content };
+    } catch (e) { return { error: true }; }
+  }
+
+  async generateTemplate(tenantId: string, prompt: string) {
+    try {
+        const sysPrompt = "Return a JSON WhatsApp template based on the following.";
+        const result = await (await getProviderForTenant(tenantId)).generateCompletion(`${sysPrompt}\n\nPrompt: ${prompt}`);
+        return { content: result.content };
+    } catch (e) { return { error: true }; }
+  }
+
+  async generateRule(tenantId: string, prompt: string) {
+    try {
+        const sysPrompt = "Return a set of business rules or logic based on the prompt.";
+        const result = await (await getProviderForTenant(tenantId)).generateCompletion(`${sysPrompt}\n\nPrompt: ${prompt}`);
+        return { content: result.content };
+    } catch (e) { return { error: true }; }
+  }
+
+  async chatAssist(tenantId: string, prompt: string, context: string) {
+    try {
+        const sysPrompt = `Human: ${prompt}\nContext: ${context}\nAssistant:`;
+        const result = await (await getProviderForTenant(tenantId)).generateCompletion(sysPrompt);
+        return { reply: result.content };
+    } catch (e) { return { error: true }; }
   }
 
   async matchIntentToFlow(tenantId: string, userMessage: string, flows: any[]): Promise<string | null> {
     try {
         if (flows.length === 0) return null;
-
-        const flowsWithKeywords = flows.map(f => {
-            const triggerNode = f.nodes.find((n: any) => n.data?.type === 'trigger');
-            const keyword = triggerNode?.data?.keyword || triggerNode?.data?.targetKeyword || 'No Keyword';
-            return { id: f.id, name: f.name, keyword };
-        });
-
-        const prompt = `Match the following user message to the best available automation flow.
-AVAILABLE FLOWS:
-${flowsWithKeywords.map(f => `- [ID: ${f.id}] Keyword: ${f.keyword} | Description: ${f.name}`).join('\n')}
-
-USER MESSAGE: ${userMessage}
-
-If a flow keyword matches the user intent perfectly, return ONLY the flow ID.
-If no flow is a good match, return 'NONE'.`;
-
+        const prompt = `Match intent: ${userMessage} to flows. Return flow ID or NONE.`;
         const result = await (await getProviderForTenant(tenantId)).generateCompletion(prompt);
         const matchedId = result.content.trim();
-        
         const validFlow = flows.find(f => f.id === matchedId);
         return validFlow ? validFlow.id : null;
     } catch (e) {
