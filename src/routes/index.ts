@@ -25,6 +25,7 @@ import categoryRoutes from './category';
 import leadIntelligenceRoutes from '../modules/lead-intelligence/routes/leadIntelligence.routes';
 import botStudioRoutes from '../modules/bot-studio/routes/botStudio.routes';
 import ragRoutes from '../modules/rag/routes/rag.routes';
+import { paymentController } from '../controllers/paymentController';
 import { authenticate } from '../middlewares/auth';
 import { resolveTenant } from '../middlewares/tenantResolver';
 
@@ -36,6 +37,11 @@ router.use('/webhooks', webhookRoutes);
 router.use('/debug', debugRoutes);
 router.use('/public', publicRoutes);
 router.use('/upload', uploadRoutes);
+
+// Payment Routes (Public)
+router.post('/payment/webhook', paymentController.handleWebhook);
+router.post('/payment/stripe/webhook/:tenantId', paymentController.stripeWebhook);
+router.get('/payment/callback', paymentController.handleCallback);
 
 // 2. Tenant-scoped routes (Protected)
 router.use(authenticate);

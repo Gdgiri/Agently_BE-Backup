@@ -2,6 +2,8 @@
 import { chatRepository } from '../repositories/chatRepository';
 import { contactRepository } from '../repositories/contactRepository';
 import { eventBus, SystemEvents } from '../events/eventBus';
+import prisma from '../config/database';
+import { normalizeImage } from '../utils/imageNormalization';
 
 export class ChatService {
     async getConversations(tenantId: string) {
@@ -151,16 +153,27 @@ export class ChatService {
         return text;
     }
 
-    async sendMessage(conversationId: string, content: string, type: string, tenantId: string, options?: any) {
-        // 🛡️ WhatsApp Image Compatibility Helper (Converts AVIF/WEBP to JPG via weserv.nl)
-        const ensureCompatibleImage = (url: string) => {
-            if (!url) return url;
-            // WhatsApp Cloud API doesn't support .avif, so we proxy it as JPG
-            if (url.toLowerCase().includes('.avif')) {
-                return `https://images.weserv.nl/?url=${encodeURIComponent(url)}&output=jpg`;
+    /**
+     * Send a direct message to a specific phone number (e.g. for agent notifications)
+     */
+    async sendMessageToPhone(phoneNumber: string, content: string, tenantId: string) {
+        try {
+            const { WhatsappSenderService } = await import('./whatsappSender.service');
+            const tenant = await (prisma as any).tenant.findUnique({ where: { id: tenantId } });
+            
+            if (!tenant || !tenant.accessToken || !tenant.phoneNumberId) {
+                console.warn(`[ChatService] Cannot notify agent ${phoneNumber}: Tenant WhatsApp config missing`);
+                return;
             }
-            return url;
-        };
+
+            const sender = new WhatsappSenderService(tenant.accessToken, tenant.phoneNumberId);
+            return sender.sendText(phoneNumber, content);
+        } catch (error) {
+            console.error('[ChatService] Failed to send message to phone:', error);
+        }
+    }
+
+    async sendMessage(conversationId: string, content: string, type: string, tenantId: string, options?: any) {
 
         let channel = options?.channel;
         let recipientId = options?.recipientId;
@@ -190,7 +203,7 @@ export class ChatService {
         let finalType = normalizedType;
 
         if (channel === 'INSTAGRAM' || channel === 'FACEBOOK') {
-            if (['INTERACTIVE_BUTTON', 'INTERACTIVE_LIST', 'INTERACTIVE_CTA', 'PRODUCT_CARD'].includes(normalizedType)) {
+            if (['INTERACTIVE_LIST', 'PRODUCT_CARD'].includes(normalizedType)) {
                 finalContent = this.convertInteractiveToText(content, normalizedType, options);
                 finalType = 'TEXT';
             }
@@ -219,39 +232,63 @@ export class ChatService {
                 const { MetaService } = await import('../integrations/MetaService');
                 const meta = new MetaService(tenant.accessToken, tenant.phoneNumberId);
 
+                // 🛡️ MEDIA RESOLUTION: Handled automatically by MetaService (Zero Bypass)
+                const finalMediaUrl = options?.mediaUrl;
+
                 // 📸 PRE-SEND: Detect [IMAGE: url] and send as native IMAGE message first
                 const imgMatch = finalContent.match(/!\[.*?\]\((.*?)\)/i) || finalContent.match(/\[IMAGE:\s*(.*?)\]/i);
                 if (imgMatch) {
-                    const imgUrl = ensureCompatibleImage(imgMatch[1]);
+                    let imgUrl = imgMatch[1];
                     console.log(`[ChatService] 📸 Auto-detecting Image in Content: ${imgUrl}`);
+                    
+                    // 🛡️ Normalization handled automatically by meta.sendMedia (Zero Bypass)
                     await meta.sendMedia(recipientId, 'image', imgUrl);
+                    
                     // Optional: Remove the raw URL from the text if it's already being sent as media
                     finalContent = finalContent.replace(imgMatch[0], '').trim();
                 }
 
                 const apiContent = this.formatMessageForChannel(finalContent, 'WHATSAPP');
+                const safeMediaUrl = finalMediaUrl;
 
                 if (recipientId) {
                     let result;
                     if (finalType === 'TEXT') {
                         result = await meta.sendMessage(recipientId, apiContent);
                     } else if (finalType === 'INTERACTIVE_BUTTON') {
+                        // 🛡️ Character Length Safety Guard
+                        const safeButtons = (options.buttons || []).slice(0, 3).map((btn: any) => ({
+                            ...btn,
+                            title: (btn.title || 'Select').substring(0, 20)
+                        }));
+
                         result = await meta.sendInteractiveButtons(recipientId, {
-                            body: apiContent,
-                            buttons: options.buttons,
-                            header: options.header,
-                            footer: options.footer,
-                            mediaUrl: options.mediaUrl,
+                            body: apiContent.substring(0, 1024),
+                            buttons: safeButtons,
+                            header: options.header?.substring(0, 60),
+                            footer: options.footer?.substring(0, 60),
+                            mediaUrl: safeMediaUrl,
                             headerType: options.headerType
                         });
                     } else if (finalType === 'INTERACTIVE_LIST') {
+                        // 🛡️ Character Length Safety Guard
+                        const safeSections = (options.sections || []).slice(0, 10).map((section: any) => ({
+                            ...section,
+                            title: (section.title || 'Selection').substring(0, 24),
+                            rows: (section.rows || []).slice(0, 10).map((row: any) => ({
+                                ...row,
+                                title: (row.title || 'Option').substring(0, 24),
+                                description: (row.description || '').substring(0, 72)
+                            }))
+                        }));
+
                         result = await meta.sendInteractiveList(recipientId, {
-                            body: apiContent,
-                            buttonName: options.buttonName,
-                            sections: options.sections,
-                            header: options.header,
-                            footer: options.footer,
-                            mediaUrl: options.mediaUrl,
+                            body: apiContent.substring(0, 1024),
+                            buttonName: (options.buttonName || 'View').substring(0, 20),
+                            sections: safeSections,
+                            header: options.header?.substring(0, 60),
+                            footer: options.footer?.substring(0, 60),
+                            mediaUrl: safeMediaUrl,
                             headerType: options.headerType
                         });
                     } else if (finalType === 'INTERACTIVE_CTA') {
@@ -261,7 +298,7 @@ export class ChatService {
                             url: options.url,
                             header: options.header,
                             footer: options.footer,
-                            mediaUrl: options.mediaUrl,
+                            mediaUrl: safeMediaUrl,
                             headerType: options.headerType
                         });
                     } else if (finalType === 'TEMPLATE') {
@@ -273,15 +310,20 @@ export class ChatService {
                         await meta.sendMessage(recipientId, apiContent);
                         for (const item of items) {
                             const caption = `*${item.title}*\nPrice: ${item.price}`;
-                            const imageUrl = ensureCompatibleImage(item.image);
+                            const imageUrl = item.image;
                             if (imageUrl) {
+                                // 🛡️ Normalization handled automatically by meta.sendMedia (Zero Bypass)
                                 await meta.sendMedia(recipientId, 'image', imageUrl, caption);
                             } else {
                                 await meta.sendMessage(recipientId, caption);
                             }
                         }
                     } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(finalType)) {
-                        result = await meta.sendMedia(recipientId, finalType.toLowerCase() as any, options.mediaUrl, apiContent);
+                        if (!safeMediaUrl) {
+                            result = await meta.sendMessage(recipientId, apiContent);
+                        } else {
+                            result = await meta.sendMedia(recipientId, finalType.toLowerCase() as any, safeMediaUrl, apiContent);
+                        }
                     }
 
                     if (result?.messages?.[0]?.id) {
@@ -658,6 +700,9 @@ export class ChatService {
 
         try {
             await chatRepository.updateMessageStatus(metaMessageId, mappedStatus);
+            if (mappedStatus === 'FAILED' && errors) {
+                console.error(`[ChatService] ❌ Meta Message FAILED (wamid: ${metaMessageId}):`, JSON.stringify(errors, null, 2));
+            }
             const { campaignService } = await import('./campaignService');
             await campaignService.handleStatusUpdate(metaMessageId, mappedStatus);
         } catch (err) { }

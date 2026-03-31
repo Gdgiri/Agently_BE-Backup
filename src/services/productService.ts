@@ -39,7 +39,7 @@ export class ProductService {
                 currency,
                 category,
                 imageUrl,
-                status: status || 'ACTIVE',
+                status: status || 'Active',
                 availability,
                 brand,
                 condition,
@@ -301,7 +301,7 @@ export class ProductService {
                             price: isNaN(priceValue) ? 0 : priceValue,
                             currency: item.currency || 'USD',
                             imageUrl: item.image_url,
-                            status: 'ACTIVE',
+                            status: 'Active',
                             lastSyncedAt: new Date(),
                             // category: 'Uncategorized' // Keep existing category if updating? Or overwrite? 
                             // The original code overwrites. I'll stick to that.
@@ -314,7 +314,7 @@ export class ProductService {
                             price: isNaN(priceValue) ? 0 : priceValue,
                             currency: item.currency || 'USD',
                             imageUrl: item.image_url,
-                            status: 'ACTIVE',
+                            status: 'Active',
                             lastSyncedAt: new Date(),
                             category: 'Uncategorized'
                         }

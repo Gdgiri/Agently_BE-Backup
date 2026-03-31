@@ -423,11 +423,32 @@ LATEST USER MESSAGE: ${userMessage}
                 if (ui.type === 'product_card' && ui.items) {
                     interactive = { type: 'PRODUCT_CARD', text: ui.text, items: ui.items.slice(0, 3) };
                 } else if (ui.buttons) {
-                    interactive = {
-                        type: ui.type === 'button' ? 'INTERACTIVE_BUTTON' : 'INTERACTIVE_LIST',
-                        text: ui.text || "Selection",
-                        buttons: ui.buttons.map((b: string, i: number) => ({ id: `ai_btn_${i}`, title: b.substring(0, 20) }))
-                    };
+                    if (ui.type === 'button') {
+                        interactive = {
+                            type: 'INTERACTIVE_BUTTON',
+                            text: (ui.text || "Selection").substring(0, 1024),
+                            buttons: ui.buttons.slice(0, 3).map((b: string, i: number) => ({ 
+                                id: `ai_btn_${i}`, 
+                                title: b.substring(0, 20) 
+                            }))
+                        };
+                    } else if (ui.buttons && ui.buttons.length > 0) {
+                        interactive = {
+                            type: 'INTERACTIVE_LIST',
+                            text: (ui.text || "Selection").substring(0, 1024),
+                            buttonName: "Options",
+                            sections: [{
+                                title: "Selection",
+                                rows: ui.buttons.slice(0, 10).map((b: string, i: number) => ({
+                                    id: `ai_row_${i}`,
+                                    title: b.substring(0, 24)
+                                }))
+                            }]
+                        };
+                    } else {
+                        // Fallback to text if interactive was requested but no buttons were provided
+                        return { reply: result.reply };
+                    }
                 }
             }
 

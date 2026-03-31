@@ -67,6 +67,12 @@ export class TenantService {
         requiresOrderAdvance?: boolean;
         orderAdvanceAmount?: number | null;
         paymentInstructions?: string | null;
+        razorpayEnabled?: boolean;
+        razorpayKeyId?: string | null;
+        razorpayKeySecret?: string | null;
+        stripeEnabled?: boolean;
+        stripeSecretKey?: string | null;
+        stripeWebhookSecret?: string | null;
     }) {
         // Build update payload with only provided fields
         const updateData: any = {};
@@ -108,6 +114,14 @@ export class TenantService {
         if (data.requiresOrderAdvance !== undefined) updateData.requiresOrderAdvance = data.requiresOrderAdvance;
         if (data.orderAdvanceAmount !== undefined) updateData.orderAdvanceAmount = data.orderAdvanceAmount;
         if (data.paymentInstructions !== undefined) updateData.paymentInstructions = data.paymentInstructions;
+        
+        // 💳 Payment Provider Settings
+        if (data.razorpayEnabled !== undefined) updateData.razorpayEnabled = data.razorpayEnabled;
+        if (data.razorpayKeyId !== undefined) updateData.razorpayKeyId = data.razorpayKeyId;
+        if (data.razorpayKeySecret !== undefined) updateData.razorpayKeySecret = data.razorpayKeySecret;
+        if (data.stripeEnabled !== undefined) updateData.stripeEnabled = data.stripeEnabled;
+        if (data.stripeSecretKey !== undefined) updateData.stripeSecretKey = data.stripeSecretKey;
+        if (data.stripeWebhookSecret !== undefined) updateData.stripeWebhookSecret = data.stripeWebhookSecret;
 
         console.log('[TenantService] Updating tenant', tenantId, 'with:', JSON.stringify(updateData));
 

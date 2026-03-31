@@ -1,5 +1,7 @@
 
 import axios from 'axios';
+import FormData from 'form-data';
+import { normalizeImage } from '../utils/imageNormalization';
 
 export class MetaService {
     private readonly baseUrl = 'https://graph.facebook.com/v19.0';
@@ -9,6 +11,56 @@ export class MetaService {
     constructor(accessToken: string, phoneNumberId: string) {
         this.accessToken = accessToken;
         this.phoneNumberId = phoneNumberId;
+    }
+
+    /**
+     * 🛡️ UNIVERSAL IMAGE COMPATIBILITY GUARD
+     * Converts modern formats (WebP, AVIF) to standard JPG via weserv.nl proxy.
+     * This prevents the "Media upload error (131053)" crashing the bot.
+     */
+    /**
+     * 🛡️ GLOBAL MEDIA RESOLVER (Zero Bypass Guard)
+     * Checks if a media URL is compatible with WhatsApp.
+     * If incompatible (e.g., WebP), it automatically normalizes and uploads to Meta.
+     */
+    private async resolveSafeMedia(url: string | undefined): Promise<{ link?: string; id?: string } | undefined> {
+        if (!url) return undefined;
+        if (url.startsWith('id:')) return { id: url.replace('id:', '') };
+        
+        const lowerUrl = url.toLowerCase();
+        // ⚔️ Hyper-Strict Check: Only trust explicit .jpg, .jpeg, or .png
+        // Everything else is treated as potentially dangerous WebP/AVIF
+        const isVerifiedSafe = lowerUrl.endsWith('.jpg') || lowerUrl.endsWith('.jpeg') || lowerUrl.endsWith('.png');
+
+        if (!isVerifiedSafe) {
+            console.log(`[MetaService][Guard] 🛡️ AUTO-NORMALIZING: ${url}`);
+            const normalized = await normalizeImage(url);
+            if (normalized) {
+                try {
+                    const mediaId = await this.uploadMedia(normalized.buffer, normalized.fileName, normalized.mimeType);
+                    return { id: mediaId };
+                } catch (e: any) {
+                    console.error('[MetaService][Guard] ❌ Normalization Upload Failed, skipping image:', e.message);
+                    return undefined; // 🛡️ FALLBACK: Return undefined to skip image but let text through
+                }
+            } else {
+                console.warn('[MetaService][Guard] ⚠️ Normalization failed to produce buffer, skipping image.');
+                return undefined; // 🛡️ FALLBACK: Only text will be sent
+            }
+        }
+        
+        return { link: url };
+    }
+
+    private ensureCompatibleUrl(url: string | undefined): string | undefined {
+        if (!url) return url;
+        const lowerUrl = url.toLowerCase();
+        // If it's a modern format OR doesn't have a recognized safe extension, proxy it to be safe.
+        // This catches cases where the extension might be missing but the mime type is still WebP.
+        if (lowerUrl.includes('.webp') || lowerUrl.includes('.avif') || (!lowerUrl.includes('.jpg') && !lowerUrl.includes('.jpeg') && !lowerUrl.includes('.png'))) {
+            return `https://images.weserv.nl/?url=${encodeURIComponent(url)}&output=jpg`;
+        }
+        return url;
     }
 
     private getHeaders() {
@@ -109,6 +161,30 @@ export class MetaService {
 
     async sendTemplate(to: string, templateName: string, languageCode: string, components: any[] = []) {
         try {
+            // 🛡️ Resolve all media parameters in components asynchronously
+            const resolvedComponents = components ? await Promise.all(components.map(async (comp) => {
+                if (comp.parameters) {
+                    const resolvedParams = await Promise.all(comp.parameters.map(async (p: any) => {
+                        if (p.image?.link) {
+                            const resolved = await this.resolveSafeMedia(p.image.link);
+                            if (!resolved) console.warn(`[MetaService][Template] Header Image normalization failed for ${p.image.link}, skipping image parameter.`);
+                            return { ...p, image: resolved || undefined };
+                        }
+                        if (p.video?.link) {
+                            const resolved = await this.resolveSafeMedia(p.video.link);
+                            return { ...p, video: resolved || undefined };
+                        }
+                        if (p.document?.link) {
+                            const resolved = await this.resolveSafeMedia(p.document.link);
+                            return { ...p, document: resolved || undefined };
+                        }
+                        return p;
+                    }));
+                    return { ...comp, parameters: resolvedParams };
+                }
+                return comp;
+            })) : [];
+
             const payload = {
                 messaging_product: 'whatsapp',
                 to,
@@ -116,12 +192,10 @@ export class MetaService {
                 template: {
                     name: templateName,
                     language: { code: languageCode },
-                    components
+                    components: resolvedComponents
                 }
             };
-            console.log(`[MetaService] 📤 Sending Template: ${templateName} to ${to}`);
-            console.log(`[MetaService] 📦 Payload: ${JSON.stringify(payload)}`);
-
+            console.log(`[MetaService] 📤 Sending Hardened Template: ${templateName} to ${to}`);
             const response = await axios.post(
                 `${this.baseUrl}/${this.phoneNumberId}/messages`,
                 payload,
@@ -129,7 +203,7 @@ export class MetaService {
             );
             return response.data;
         } catch (error: any) {
-            console.error('Meta API Error:', error.response?.data || error.message);
+            console.error('Meta API Error (sendTemplate):', error.response?.data || error.message);
             throw error;
         }
     }
@@ -190,9 +264,10 @@ export class MetaService {
         try {
             let header: any = undefined;
             if (data.mediaUrl && data.headerType && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerType)) {
+                const resolved = await this.resolveSafeMedia(data.mediaUrl);
                 header = {
                     type: data.headerType.toLowerCase(),
-                    [data.headerType.toLowerCase()]: { link: data.mediaUrl }
+                    [data.headerType.toLowerCase()]: resolved
                 };
             } else if (data.header) {
                 header = { type: 'text', text: data.header };
@@ -239,9 +314,10 @@ export class MetaService {
         try {
             let header: any = undefined;
             if (data.mediaUrl && data.headerType && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerType)) {
+                const resolved = await this.resolveSafeMedia(data.mediaUrl);
                 header = {
                     type: data.headerType.toLowerCase(),
-                    [data.headerType.toLowerCase()]: { link: data.mediaUrl }
+                    [data.headerType.toLowerCase()]: resolved
                 };
             } else if (data.header) {
                 header = { type: 'text', text: data.header };
@@ -291,9 +367,10 @@ export class MetaService {
         try {
             let header: any = undefined;
             if (data.mediaUrl && data.headerType && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerType)) {
+                const resolved = await this.resolveSafeMedia(data.mediaUrl);
                 header = {
                     type: data.headerType.toLowerCase(),
-                    [data.headerType.toLowerCase()]: { link: data.mediaUrl }
+                    [data.headerType.toLowerCase()]: resolved
                 };
             } else if (data.header) {
                 header = { type: 'text', text: data.header };
@@ -328,12 +405,20 @@ export class MetaService {
 
     async sendMedia(to: string, type: 'image' | 'video' | 'document', url: string, caption?: string) {
         try {
+            const resolved = await this.resolveSafeMedia(url);
+            
+            // 🛡️ ZERO BYPASS: If no safe media could be resolved (normalization failed), skip sending media
+            if (!resolved) {
+                console.warn(`[MetaService][Fallback] Skipped media of type ${type} as no safe format could be resolved for: ${url}`);
+                return { success: true, message: 'Media skipped due to incompatibility' }; 
+            }
+
             const payload = {
                 messaging_product: 'whatsapp',
                 recipient_type: 'individual',
                 to,
                 type,
-                [type]: { link: url, caption }
+                [type]: { ...resolved, caption }
             };
             const response = await axios.post(`${this.baseUrl}/${this.phoneNumberId}/messages`, payload, { headers: this.getHeaders() });
             return response.data;
@@ -475,6 +560,40 @@ export class MetaService {
             // Non-critical if not found
             if (error.response?.status === 404) return { success: true, message: 'Already deleted' };
             throw new Error(error.response?.data?.error?.message || 'Failed to delete product from Meta');
+        }
+    }
+
+    /**
+     * 📤 UPLOAD MEDIA TO META
+     * Required for locally-converted or uploaded images.
+     * Returns the media_id.
+     */
+    async uploadMedia(fileBuffer: Buffer, fileName: string, mimeType: string): Promise<string> {
+        try {
+            console.log(`[MetaService] 📤 Uploading media: ${fileName} (${mimeType})...`);
+            
+            const form = new FormData();
+            form.append('messaging_product', 'whatsapp');
+            form.append('file', fileBuffer, { filename: fileName, contentType: mimeType });
+            form.append('type', 'image'); // Default to image for now
+
+            const response = await axios.post(
+                `${this.baseUrl}/${this.phoneNumberId}/media`,
+                form,
+                {
+                    headers: {
+                        ...this.getHeaders(),
+                        ...form.getHeaders()
+                    }
+                }
+            );
+
+            const mediaId = response.data.id;
+            console.log(`[MetaService] ✅ Media uploaded! ID: ${mediaId}`);
+            return mediaId;
+        } catch (error: any) {
+            console.error('[MetaService] ❌ Media upload failed:', error.response?.data || error.message);
+            throw error;
         }
     }
 }

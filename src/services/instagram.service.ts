@@ -35,15 +35,11 @@ export class InstagramService {
             const cleanMediaUrl = mediaUrl?.trim();
             const type = options?.type?.toUpperCase();
 
-            // 1. STRICT FALLBACK: Convert interactive types to text if they reach this layer
-            if (['INTERACTIVE_BUTTON', 'INTERACTIVE_LIST', 'INTERACTIVE_CTA'].includes(type)) {
+            // 1. STRICT FALLBACK: Only for LIST types as they don't have native IG equivalents
+            if (['INTERACTIVE_LIST'].includes(type)) {
                 console.log(`[InstagramService] Converting unsupported type ${type} to text fallback`);
                 let menu = "";
-                if (type === 'INTERACTIVE_BUTTON' && buttons) {
-                    buttons.forEach((b: any, i: number) => {
-                        menu += `${i + 1} - ${b.title || b.label}\n`;
-                    });
-                } else if (type === 'INTERACTIVE_LIST' && options.sections) {
+                if (type === 'INTERACTIVE_LIST' && options.sections) {
                     let count = 1;
                     options.sections.forEach((section: any) => {
                         section.rows?.forEach((row: any) => {

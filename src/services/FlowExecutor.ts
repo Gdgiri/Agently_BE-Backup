@@ -99,12 +99,20 @@ export class FlowExecutor {
                 if (shopHandled) return; // Products configured — shop flow took over
             }
 
-            // 🛍️ SHOP TEXT INPUT: Handle user typing a shop type name while in shop session
+            // 🛍️ SHOP TEXT INPUT: Handle user typing while in shop session
             if (shopFlowService.hasActiveSession(tenantId, contactId)) {
+                const typedText = messageText.trim();
+
+                // 1. Check for numeric selection (1, 2, 3...)
+                if (/^\d+$/.test(typedText)) {
+                    console.log(`[FlowExecutor] 🔢 Numeric input detected in shop session: ${typedText}`);
+                    const handledNum = await shopFlowService.handleNumericInput(tenantId, payload.conversationId, contactId, typedText);
+                    if (handledNum) return;
+                }
+
+                // 2. Check for manual type selection (text matching)
                 const session = shopFlowService.getSession(tenantId, contactId);
                 if (session?.step === 'TYPE') {
-                    // User typed a type name — try to match it
-                    const typedText = messageText.trim();
                     const shopHandled = await shopFlowService.handleTypeSelection(tenantId, payload.conversationId, contactId, typedText);
                     if (shopHandled) return;
                 }

@@ -4,6 +4,8 @@ import { eventBus, SystemEvents } from '../events/eventBus';
 import prisma, { withReconnect } from '../config/database';
 import { MetaService } from '../integrations/MetaService';
 import { contactService } from './contactService';
+import { chatService } from './chatService';
+import { chatRepository } from '../repositories/chatRepository';
 
 export class AppointmentService {
     async getAll(tenantId: string) {
@@ -126,33 +128,31 @@ export class AppointmentService {
      */
     private async notifyStatusChange(appointment: any, oldStatus: string) {
         try {
-            const tenant = await prisma.tenant.findUnique({ where: { id: appointment.tenantId } });
-            if (!tenant?.phoneNumberId || !tenant?.accessToken) return;
-
-            const meta = new MetaService(tenant.accessToken, tenant.phoneNumberId);
-            const customer = await prisma.contact.findUnique({ where: { id: appointment.contactId } });
-            const staff = appointment.staffId ? await prisma.staff.findUnique({ where: { id: appointment.staffId } }) : null;
+            const tenantId = appointment.tenantId;
+            const contactId = appointment.contactId;
+            
+            // 1. Find the active conversation to determine the channel
+            const conversation = await chatRepository.findOrCreateConversation(contactId, tenantId);
+            const channel = conversation.channel || 'WHATSAPP';
 
             const newStatus = appointment.status.toUpperCase();
-            const customerName = customer?.name || 'Friend';
-            const dateStr = appointment.startTime.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+            const customerName = appointment.contact?.name || 'Friend';
+            const dateStr = new Date(appointment.startTime).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
             const subject = appointment.serviceInterest || 'your appointment';
 
-            // 📢 MESSAGE TO CUSTOMER
-            if (customer?.phoneNumber) {
-                let customerMsg = `👋 Hi ${customerName}, your appointment for *${subject}* on *${dateStr}* has been updated to: *${newStatus}*.`;
-                if (newStatus === 'CONFIRMED') customerMsg += `\n\nWe look forward to seeing you! 🚀`;
-                if (newStatus === 'CANCELLED') customerMsg += `\n\nPlease let us know if you would like to reschedule. 🙏`;
+            // 📢 MESSAGE TO CUSTOMER (Using ChatService for Multi-Channel Support)
+            let customerMsg = `👋 Hi ${customerName}, your appointment for *${subject}* on *${dateStr}* has been updated to: *${newStatus}*.`;
+            if (newStatus === 'CONFIRMED') customerMsg += `\n\nWe look forward to seeing you! 🚀`;
+            if (newStatus === 'CANCELLED') customerMsg += `\n\nPlease let us know if you would like to reschedule. 🙏`;
 
-                console.log(`[AppointmentService] 📲 Notifying Customer ${customerName} of status ${newStatus}`);
-                await meta.sendMessage(customer.phoneNumber, customerMsg);
-            }
+            console.log(`[AppointmentService] 📲 Notifying Customer via ${channel} status ${newStatus}`);
+            await chatService.sendMessage(conversation.id, customerMsg, 'TEXT', tenantId);
 
-            // 👔 MESSAGE TO AGENT
-            if (staff?.phoneNumber) {
+            // 👔 MESSAGE TO AGENT (Always WhatsApp)
+            if (appointment.staff?.phoneNumber) {
                 const agentMsg = `🔔 *Appointment Update*\n\nThe appointment for *${customerName}* (${subject}) has been updated to *${newStatus}*.\nTime: ${dateStr}`;
-                console.log(`[AppointmentService] 💼 Notifying Agent ${staff.name} of status ${newStatus}`);
-                await meta.sendMessage(staff.phoneNumber, agentMsg);
+                console.log(`[AppointmentService] 💼 Notifying Agent ${appointment.staff.name} of status ${newStatus}`);
+                await chatService.sendMessageToPhone(appointment.staff.phoneNumber, agentMsg, tenantId);
             }
         } catch (err) {
             console.error('[AppointmentService] Failed to send status change notifications:', err);

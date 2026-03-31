@@ -48,6 +48,12 @@ model Tenant {
   requiresOrderAdvance   Boolean               @default(false)
   orderAdvanceAmount     Decimal?              @db.Decimal(10, 2)
   paymentInstructions    String?               @db.Text
+  razorpayEnabled        Boolean               @default(true)
+  razorpayKeyId          String?               @db.Text
+  razorpayKeySecret      String?               @db.Text
+  stripeEnabled          Boolean               @default(false)
+  stripeSecretKey        String?               @db.Text
+  stripeWebhookSecret    String?               @db.Text
   aiLogs               AIGenerationLog[]
   apiKeys              ApiKey[]
   appointments         Appointment[]
@@ -59,6 +65,7 @@ model Tenant {
   contacts             Contact[]
   categories           Category[]
   enrichedLeads        EnrichedLead[]
+  payments             Payment[]
   flows                Flow[]
   integrations         Integration[]
   leadScores           LeadScore[]
@@ -232,6 +239,7 @@ model Contact {
   tags               ContactTag[]
   conversations      Conversation[]
   orders             Order[]
+  payments           Payment[]
 
   @@unique([phoneNumber, tenantId])
   @@unique([instagramId, tenantId])
@@ -381,16 +389,19 @@ model Order {
   id          String      @id @default(uuid())
   contactId   String
   tenantId    String
+  staffId     String?     // Assigned Agent
   totalAmount Decimal     @db.Decimal(10, 2)
   currency    String      @default("USD")
   status      String      @default("PENDING")
   createdAt   DateTime    @default(now())
   contact     Contact     @relation(fields: [contactId], references: [id])
   tenant      Tenant      @relation(fields: [tenantId], references: [id])
+  staff       Staff?      @relation(fields: [staffId], references: [id])
   items       OrderItem[]
 
   @@index([contactId], map: "Order_contactId_fkey")
   @@index([tenantId], map: "Order_tenantId_fkey")
+  @@index([staffId])
 }
 
 model Product {
@@ -489,6 +500,7 @@ model Staff {
   isActive         Boolean       @default(true)
   phoneNumber      String?
   appointments     Appointment[]
+  orders           Order[]           // Added backward relation
   assignedContacts Contact[]
   mapLeads         MapLead[]
   tenant           Tenant        @relation(fields: [tenantId], references: [id])
@@ -681,4 +693,22 @@ model RagChunk {
   source    RagSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
 
   @@index([sourceId])
+}
+
+model Payment {
+  id              String   @id @default(uuid())
+  tenantId        String
+  contactId       String
+  amount          Decimal  @db.Decimal(10, 2)
+  currency        String   @default("INR")
+  status          String   @default("PENDING") // PENDING, PAID, FAILED
+  paymentLinkId   String?  @unique
+  metadata        Json?    // Stores { productId, selectedDate, selectedTime, typeAction }
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  tenant          Tenant   @relation(fields: [tenantId], references: [id])
+  contact         Contact  @relation(fields: [contactId], references: [id])
+
+  @@index([tenantId])
+  @@index([contactId])
 }
