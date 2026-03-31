@@ -7,13 +7,15 @@ export class ProductService {
     async getAll(tenantId: string) {
         return prisma.product.findMany({
             where: { tenantId },
+            include: { categoryRef: true },
             orderBy: { createdAt: 'desc' }
         });
     }
 
     async getById(id: string, tenantId: string) {
         return prisma.product.findFirst({
-            where: { id, tenantId }
+            where: { id, tenantId },
+            include: { categoryRef: true }
         });
     }
 
