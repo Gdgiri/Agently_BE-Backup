@@ -60,6 +60,26 @@ export class ShopFlowService {
     });
   }
 
+  private async getLeastBusyStaffMember(tenantId: string) {
+    const staff = await prisma.staff.findMany({
+      where: { tenantId, isActive: true }
+    });
+
+    if (staff.length === 0) return null;
+    if (staff.length === 1) return staff[0];
+
+    // Count scheduled appointments for each staff member
+    const counts = await Promise.all(staff.map(async (s) => {
+      const apptCount = await (prisma as any).appointment.count({
+        where: { staffId: s.id, status: 'SCHEDULED' }
+      });
+      return { staff: s, count: apptCount };
+    }));
+
+    // Return the staff member with the minimum appointment count
+    return counts.reduce((prev, curr) => prev.count <= curr.count ? prev : curr).staff;
+  }
+
   private async notifyAgent(tenantId: string, staff: any, customer: any, product: any, extraInfo?: string) {
     if (!staff || !staff.phoneNumber) {
         console.warn(`[ShopFlow] No phone number for staff ${staff?.name || 'unknown'}`);
@@ -595,7 +615,14 @@ export class ShopFlowService {
   private async completeBooking(tenantId: string, conversationId: string, contactId: string, product: any, metadata?: any) {
     const typeAction = this.getTypeAction(product.type || product.category || undefined);
     const agentName = (product.metadata as any)?.agent;
-    const staff = await this.findStaffByAgentName(tenantId, agentName);
+    
+    // 🛡️ SMART ROUND-ROBIN: Priority 1: Manual Metadata | Priority 2: Least Busy Staff
+    let staff = await this.findStaffByAgentName(tenantId, agentName);
+    if (!staff) {
+      staff = await this.getLeastBusyStaffMember(tenantId);
+      console.log(`[ShopFlow][SmartAssignment] Assigned to least busy staff: ${staff?.name || 'none'}`);
+    }
+
     const customer = await prisma.contact.findUnique({ where: { id: contactId } });
 
     // Auto-Assign Staff
@@ -605,6 +632,8 @@ export class ShopFlowService {
         data: { assignedStaffId: staff.id }
       });
     }
+
+    const displayName = staff?.name || agentName || 'Our team';
 
     if (typeAction === 'ORDER') {
       const order = await (prisma as any).order.create({
@@ -621,7 +650,7 @@ export class ShopFlowService {
 
       await chatService.sendMessage(
         conversationId,
-        `🎉 *Booking Confirmed!*\n\n✅ *${product.title}*\n💰 ${product.currency} ${Number(product.price).toLocaleString()}\n📋 Order ID: #${order.id.substring(0, 8).toUpperCase()}\n\n${agentName ? `Our agent *${agentName}*` : 'Our team'} will contact you shortly. Thank you! 🙏`,
+        `🎉 *Booking Confirmed!*\n\n✅ *${product.title}*\n💰 ${product.currency} ${Number(product.price).toLocaleString()}\n📋 Order ID: #${order.id.substring(0, 8).toUpperCase()}\n\n${displayName !== 'Our team' ? `Our agent *${displayName}*` : 'Our team'} will contact you shortly. Thank you! 🙏`,
         'TEXT',
         tenantId
       );
@@ -646,7 +675,7 @@ export class ShopFlowService {
 
       await chatService.sendMessage(
         conversationId,
-        `🎉 *Appointment Confirmed!*\n\n✅ *${product.title}*\n📅 Date: ${startTime.toLocaleDateString()}\n⏰ Time: ${session?.selectedTime}\n\n${agentName ? `Your specialist *${agentName}*` : 'Our team'} is looking forward to seeing you! 👋`,
+        `🎉 *Appointment Confirmed!*\n\n✅ *${product.title}*\n📅 Date: ${startTime.toLocaleDateString()}\n⏰ Time: ${session?.selectedTime}\n\n${displayName !== 'Our team' ? `Your specialist *${displayName}*` : 'Our team'} is looking forward to seeing you! 👋`,
         'TEXT',
         tenantId
       );

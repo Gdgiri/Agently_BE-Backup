@@ -109,21 +109,12 @@ export class InstagramWebhookHandler {
 
                                 // console.log(`[InstagramWebhook] Incoming message for pageId=${pageId} from=${from} type=${type}`);
 
-                                const prisma = (await import('../config/database')).default;
-                                const tenant = await prisma.tenant.findFirst({
-                                    where: {
-                                        OR: [
-                                            { instagramBusinessId: pageId },
-                                            { instagramPageId: pageId }
-                                        ]
-                                    }
+                                const { tenantId } = req.params;
+                                await (chatService as any).handleInboundInstagramMessage(pageId, from, content, metaMessageId, { 
+                                    buttonId, 
+                                    type, 
+                                    tenantId 
                                 });
-
-                                if (tenant) {
-                                    await (chatService as any).handleInboundInstagramMessage(pageId, from, content, metaMessageId, { buttonId, type });
-                                } else {
-                                    console.error(`[InstagramWebhook] No tenant found for Page ID: ${pageId}`);
-                                }
                             }
                         }
                     }

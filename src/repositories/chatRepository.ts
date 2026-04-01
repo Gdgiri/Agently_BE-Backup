@@ -5,6 +5,7 @@ export class ChatRepository {
     async findConversations(tenantId: string) {
         return prisma.conversation.findMany({
             where: { tenantId },
+            take: 50, // 🏎️ SPEED FIX: Stop fetching thousands of chats at once to prevent timeouts
             include: {
                 contact: { include: { tags: { include: { tag: true } } } },
                 messages: { take: 1, orderBy: { createdAt: 'desc' } },
@@ -60,20 +61,32 @@ export class ChatRepository {
             }
         }
 
-        const message = await prisma.message.create({
-            data: {
-                ...data,
-                channel: data.channel || 'WHATSAPP'
+        try {
+            const message = await prisma.message.create({
+                data: {
+                    ...data,
+                    channel: data.channel || 'WHATSAPP'
+                }
+            });
+
+            // Update conversation lastMessageAt
+            await prisma.conversation.update({
+                where: { id: data.conversationId },
+                data: { lastMessageAt: new Date() },
+            });
+
+            return message;
+        } catch (error: any) {
+            // 🛡️ RACE CONDITION HANDLER: If creation fails due to unique constraint, return the existing message
+            if (error.code === 'P2002' && data.metaMessageId) {
+                console.log(`[ChatRepository] 🛡️ Race condition handled (metaId: ${data.metaMessageId}), returning existing message.`);
+                const existing = await prisma.message.findUnique({
+                    where: { metaMessageId: data.metaMessageId }
+                });
+                return existing || Promise.reject(error);
             }
-        });
-
-        // Update conversation lastMessageAt
-        await prisma.conversation.update({
-            where: { id: data.conversationId },
-            data: { lastMessageAt: new Date() },
-        });
-
-        return message;
+            throw error;
+        }
     }
 
     async updateMessageMetaId(id: string, metaMessageId: string) {

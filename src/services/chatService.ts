@@ -505,22 +505,45 @@ export class ChatService {
     }
 
 
-    async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string; mediaUrl?: string }) {
+    async handleInboundInstagramMessage(pageId: string, from: string, messageBody: string, metaMessageId: string, options?: { buttonId?: string; type?: string; mediaUrl?: string; tenantId?: string }) {
         const prisma = (await import('../config/database')).default;
-        const tenant = await (prisma.tenant as any).findFirst({
-            where: {
-                OR: [
-                    { instagramBusinessId: pageId },
-                    { instagramPageId: pageId }
-                ]
-            }
-        });
-        if (!tenant) return;
+        
+        let tenant;
+        if (options?.tenantId) {
+            tenant = await prisma.tenant.findUnique({ where: { id: options.tenantId } });
+        }
+
+        if (!tenant) {
+            tenant = await (prisma.tenant as any).findFirst({
+                where: {
+                    OR: [
+                        { instagramBusinessId: pageId },
+                        { instagramPageId: pageId }
+                    ]
+                }
+            });
+        }
+        
+        if (!tenant) {
+            console.warn(`[ChatService] No tenant found for Instagram Page ID: ${pageId}`);
+            return;
+        }
+
+        // 🛡️ TOKEN HARDENING: Trim whitespace to ensure Meta API can parse it correctly
+        const accessToken = (tenant.instagramAccessToken as string || '').trim();
+        
+        // 🕵️ DEBUG LOG: Find out why token is 'unparseable'
+        console.log(`[ChatService][TokenAudit] Tenant: ${tenant.id} | Length: ${accessToken.length} | Starts: ${accessToken.substring(0, 7)}...`);
+        
+        if (!accessToken) {
+            console.error(`[ChatService] Instagram Access Token is MISSING for tenant ${tenant.id}`);
+            return;
+        }
 
         let contact = await contactRepository.upsertByInstagram(from, tenant.id);
 
         const { instagramService } = await import('./instagram.service');
-        const profile = await instagramService.getUserProfile(tenant.instagramAccessToken!, from);
+        const profile = await instagramService.getUserProfile(accessToken, from);
 
         if (profile.success) {
             const profileData = profile.data;
